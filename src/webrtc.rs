@@ -161,12 +161,8 @@ const MAX_RECV_MESSAGE: usize = crate::bytes_codec::MAX_FRAME_LENGTH;
 // sharing a host buy no redundancy - the two this list used to carry failed together, in the same
 // millisecond, on a peer whose route to that one host was down. Two anycast, two unicast; the 443
 // entry is for networks that pass no other UDP port.
-static DEFAULT_ICE_SERVERS: [&str; 4] = [
-    "stun:stun.cloudflare.com:3478",
-    "stun:stun.l.google.com:19302",
-    "stun:stun.antisip.com:3478",
-    "stun:stun.nextcloud.com:443",
-];
+// [LOCAL] privacy: 제3자 STUN 서버 제거. 필요하면 ice-servers 옵션으로 자체 STUN/TURN 을 지정한다.
+static DEFAULT_ICE_SERVERS: [&str; 0] = [];
 
 lazy_static::lazy_static! {
     static ref SESSIONS: Arc::<Mutex<HashMap<String, WebRTCStream>>> = Default::default();
@@ -542,7 +538,8 @@ impl WebRTCStream {
         }
 
         // If there is no STUN (either TURN-only or empty config) → prepend defaults
-        if !has_stun {
+        // [LOCAL] privacy: 기본 STUN 이 비어 있으면 추가하지 않는다.
+        if !has_stun && !DEFAULT_ICE_SERVERS.is_empty() {
             ice_servers.insert(
                 0,
                 RTCIceServer {

@@ -187,14 +187,16 @@ pub fn is_ipv4(target: &TargetAddr<'_>) -> bool {
 
 #[inline]
 pub async fn query_nip_io(addr: &SocketAddr) -> ResultType<SocketAddr> {
-    tokio::net::lookup_host(format!("{}.nip.io:{}", addr.ip(), addr.port()))
-        .await?
-        .find(|x| x.is_ipv6())
-        .context("Failed to get ipv6 from nip.io")
+    // [LOCAL] privacy: 제3자 DNS(nip.io) 조회를 하지 않는다.
+    anyhow::bail!("nip.io lookup disabled: {}", addr)
 }
 
 #[inline]
 pub fn ipv4_to_ipv6(addr: String, ipv4: bool) -> String {
+    // [LOCAL] privacy: IPv4 주소를 <ip>.nip.io 로 바꾸지 않는다. (IPv6 전용망에서는 릴레이를 도메인으로 지정)
+    let _ = ipv4;
+    #[allow(unreachable_code)]
+    return addr;
     if !ipv4 && crate::is_ipv4_str(&addr) {
         if let Some(ip) = addr.split(':').next() {
             return addr.replace(ip, &format!("{ip}.nip.io"));
