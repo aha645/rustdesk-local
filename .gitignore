@@ -1,0 +1,28 @@
+# 로컬 설치 도구 (Rust, Flutter, Android SDK/NDK, vcpkg, nasm, 캐시, 빌드 로그) - 수 GB
+/tools/
+
+# 업스트림 소스 (별도 git 저장소: https://github.com/rustdesk/rustdesk.git)
+/rustdesk/
+
+# 빌드 결과물
+/dist/
+*.apk
+*.deb
+*.aab
+*.apk.sha1
+
+# 서명 키
+*.jks
+*.keystore
+key.properties
+
+# 로그 / 임시 파일
+*.log
+*.tmp
+*.swp
+*~
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
