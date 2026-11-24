@@ -176,12 +176,22 @@ flutter precache --android
 
 ## 2. 소스 다운로드
 
+**내 GitHub 저장소에서 받기 (수정본, 권장)**
+```bash
+# 문서/스크립트 (이 README, env.sh, docker/) — 작업 폴더가 됨
+git clone -b build-env https://github.com/aha645/rustdesk-local.git /home/liky/PRJ/07.RustDesk
+cd /home/liky/PRJ/07.RustDesk
+# 소스: main = 업스트림 + 수정 커밋 1개. 서브모듈은 같은 저장소의 hbb_common-local 브랜치
+git clone -b main --recurse-submodules https://github.com/aha645/rustdesk-local.git rustdesk
+git -C rustdesk submodule status     # 45ae7e6 (hbb_common-local) 이면 정상
+```
+- Private 저장소이므로 `gh auth login`으로 먼저 로그인해야 합니다.
+
+**원본(업스트림)만 받기**
 ```bash
 cd /home/liky/PRJ/07.RustDesk
 git clone --recurse-submodules https://github.com/rustdesk/rustdesk.git
 ```
-
-`libs/hbb_common` 서브모듈이 함께 받아집니다.
 
 ---
 
@@ -190,7 +200,11 @@ git clone --recurse-submodules https://github.com/rustdesk/rustdesk.git
 ```bash
 source /home/liky/PRJ/07.RustDesk/env.sh
 cd $RD_ROOT/rustdesk
+git branch --show-current      # 빌드 기준: main(서버에서 받은 경우) 또는 local/privacy-relay-only(작업 PC)
+git submodule update           # 서브모듈을 브랜치가 가리키는 커밋으로 맞춤
 ```
+- `local/ime-toggle`이나 `master`에서 빌드하면 보안 수정이 빠집니다.
+- 앱의 "빌드 날짜"는 **Rust 라이브러리**(3-3)를 빌드한 시각입니다. Dart만 고치고 3-4만 다시 하면 날짜는 바뀌지 않습니다.
 
 ### 3-1. vcpkg 네이티브 의존성 (약 5분)
 
@@ -239,7 +253,13 @@ flutter build apk --release --target-platform android-arm64 --split-per-abi
 
 **결과물:** `rustdesk/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`
 
-설치: `adb install -r rustdesk/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`
+빌드가 끝나면 `sed`로 바꾼 두 파일을 원복합니다(커밋하지 않음).
+```bash
+cd $RD_ROOT/rustdesk
+git restore flutter/android/app/build.gradle flutter/android/gradle.properties
+cp flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk
+```
+설치와 테스트는 5장을 참고하세요.
 
 ### 다른 ABI
 
@@ -410,6 +430,61 @@ sg docker -c 'docker image rm rustdesk-linux-build:jammy ubuntu:22.04'    # 이�
 rm -rf tools/target-linux-jammy tools/vcpkg-installed-jammy tools/vcpkg-bincache-jammy tools/docker-home
 # Docker 자체 제거: sudo apt purge docker.io && sudo rm -rf /var/lib/docker
 ```
+
+---
+
+## 5. Android 설치와 테스트
+
+### 5-1. 설치
+**방법 A: PC에서 adb로 설치**
+1. 휴대폰에서 **설정 → 휴대전화 정보 → 소프트웨어 정보 → 빌드번호 7번 터치**로 개발자 옵션을 켭니다.
+2. **설정 → 개발자 옵션 → USB 디버깅**을 켭니다.
+3. USB로 PC에 연결하고, 휴대폰에 뜨는 "USB 디버깅 허용"을 승인합니다.
+```bash
+source /home/liky/PRJ/07.RustDesk/env.sh
+adb devices -l                     # "device" 로 보여야 함 ("unauthorized" 면 휴대폰에서 허용)
+adb install -r $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk
+adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime   # 설치 시각 확인
+```
+
+**방법 B: 파일로 설치**
+- GitHub Releases에서 받은 APK를 휴대폰으로 옮겨 실행합니다.
+- 실행하려면 "출처를 알 수 없는 앱 설치"를 허용해야 합니다.
+
+**주의**
+- 디버그 키로 서명되어 있습니다. Play 스토어나 공식 RustDesk가 깔려 있으면 서명이 달라서 설치가 실패합니다(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). 먼저 삭제하세요.
+  ```bash
+  adb uninstall com.carriez.flutter_hbb
+  ```
+  삭제하면 앱 설정이 지워집니다.
+- adb를 실행하면 홈 디렉터리에 `~/.android`(adbkey)가 생깁니다.
+
+### 5-2. 첫 설정 (휴대폰과 제어받는 PC 모두)
+- **설정 → 네트워크 → ID/릴레이 서버**에서 다음 세 값을 입력합니다.
+  - **ID 서버:** 자체 hbbs 주소
+  - **릴레이 서버:** 자체 hbbr 주소
+  - **Key:** 서버의 `id_ed25519.pub` 내용
+- 이 빌드는 ID 서버가 없으면 접속을 거부합니다. Key가 없으면 암호화되지 않은 연결이 됩니다.
+- 제어받는 PC에도 같은 서버와 Key를 설정합니다. Ubuntu는 4장의 .deb 수정본 설치를 권장합니다.
+
+### 5-3. 테스트 순서 (한/영 입력)
+1. 원격지에 접속합니다. 원격지에서 터미널 같은 입력창을 클릭합니다.
+2. 키보드 아이콘으로 가상키보드를 엽니다. 보조키 바(Ctrl / Alt / Shift / Win / **한/영**)가 보입니다.
+3. **`한/영` 버튼을 길게 누르기** → 한/영 키를 고릅니다(예: Ubuntu에서 오른쪽 Alt를 한/영으로 쓰면 "오른쪽 Alt (Alt_R)") → **테스트 전송**을 누르고 원격지가 전환되는지 확인 → OK
+4. **영문 테스트:** 삼성 키보드 영문 자판 → `ls -al` → 엔터
+5. **한글 테스트:**
+   - `한/영` 버튼으로 원격지를 한글 모드로 바꿉니다.
+   - 삼성 키보드를 한글 자판으로 바꿉니다. 삼성 키보드의 한/영 키는 원격지로 가지 않습니다.
+   - `안녕하세요`를 입력합니다.
+6. **지우기 테스트:** 영문 → `@` → 영문 → 지우기 여러 번(길게 누르기 포함) → 다시 입력합니다. 쓰레기 글자가 붙지 않아야 합니다.
+7. 원격지 결과가 이상하면 진단 APK로 로그를 받습니다(아래 "진단 로그로 테스트하는 방법").
+
+| 점검 | 기대 결과 |
+|---|---|
+| 앱 설정 화면의 빌드 날짜 | 마지막으로 Rust를 빌드한 시각 |
+| 설정창 "테스트 전송" | 원격지 한/영 전환 |
+| 휴대폰 한글 자판으로 `한` 입력 | 원격지로 `g k s`가 전송되어 `한`으로 조합 |
+| 지우기 | 휴대폰 입력과 원격지가 한 글자씩 같이 지워짐 |
 
 ---
 
@@ -800,14 +875,32 @@ git -C libs/hbb_common format-patch fae47e0 -o ../../../patches/hbb_common
 
 ## 빌드 결과물
 
-| 파일 | 브랜치 | 내용 |
-|---|---|---|
-| `dist/rustdesk-1.5.3-android-arm64-local.apk` (31.0MB) | `local/privacy-relay-only` | **최신.** 한/영 + 외부 전송 차단 + 릴레이 전용 |
-| `rustdesk-1.5.3-aarch64-imetoggle.apk` | `local/ime-toggle` | 한/영 기능만 |
-| `rustdesk-1.5.3-aarch64.apk` | `master` | 업스트림 원본 빌드 |
-| `dist/rustdesk-1.5.3-x86_64-jammy-local.deb` (27.5MB) | `local/privacy-relay-only` | Ubuntu x86_64 (Docker, Ubuntu 22.04 이미지). 한/영 + 외부 전송 차단 + 릴레이 전용. 필요 glibc 2.35 |
+### 다운로드 (GitHub Releases, Private)
+**https://github.com/aha645/rustdesk-local/releases**
 
-- 디버그 키로 서명되어 있으므로, 기존 RustDesk가 설치된 기기에서는 먼저 삭제해야 설치됩니다.
-- **다른 플랫폼:**
-  - Ubuntu x86_64: Docker(Ubuntu 22.04 이미지)로 빌드합니다(4장). 결과물은 Ubuntu 22.04 이상에서 실행됩니다.
-  - Ubuntu arm64, Windows x64, macOS Intel: Flutter 데스크톱은 크로스 컴파일이 안 되므로 각 OS 장비나 CI(GitHub Actions 등)가 필요합니다.
+| 릴리스 | 파일 | 대상 | SHA-256 |
+|---|---|---|---|
+| `local-20261125` (`main` `cae4ba1f8`) | `rustdesk-1.5.3-android-arm64-local.apk` (31.0MB) | Android arm64, 디버그 키 서명 | `aa531b53…41fde56` |
+| | `rustdesk-1.5.3-x86_64-jammy-local.deb` (27.5MB) | Ubuntu 22.04+/Debian 12, x86_64, glibc 2.35 | `31be7c9b…416d2bc` |
+
+```bash
+# 명령으로 받기 (gh 로그인 필요)
+gh release download local-20261125 --repo aha645/rustdesk-local --dir dist
+sha256sum dist/*        # 위 표와 비교
+```
+
+**새 릴리스 올리기** (빌드 후)
+```bash
+gh release create local-$(date +%Y%m%d) --repo aha645/rustdesk-local --target main \
+  --title "local-$(date +%Y%m%d)" --notes "설명" \
+  dist/rustdesk-1.5.3-android-arm64-local.apk dist/rustdesk-1.5.3-x86_64-jammy-local.deb
+```
+- 진단용 APK(`…-imedebug.apk`)는 입력한 글자가 로그에 남으므로 릴리스에 올리지 않습니다.
+- 설치 파일은 git 이력에 넣지 않습니다(`.gitignore`의 `/dist/`).
+
+### 로컬 `dist/`
+| 파일 | 내용 |
+|---|---|
+| `rustdesk-1.5.3-android-arm64-local.apk` | 일반 APK (릴리스와 동일) |
+| `rustdesk-1.5.3-android-arm64-local-imedebug.apk` | 진단 로그 포함 APK (로컬 전용) |
+| `rustdesk-1.5.3-x86_64-jammy-local.deb` | Ubuntu .deb (릴리스와 동일) |
