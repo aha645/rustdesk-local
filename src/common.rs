@@ -1067,6 +1067,9 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 }
 
 pub fn check_software_update() {
+    // [LOCAL] privacy: 업데이트 확인(api.rustdesk.com 으로 OS/기기 지문 전송)을 하지 않는다.
+    #[allow(unreachable_code)]
+    return;
     if is_custom_client() {
         return;
     }
@@ -1186,6 +1189,12 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // [LOCAL] privacy: 업데이트 확인 비활성화 (데스크톱 자동 업데이트 포함)
+    #[allow(unreachable_code)]
+    {
+        clear_software_update_url();
+        bail!("software update check is disabled");
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
@@ -1281,6 +1290,10 @@ pub fn get_api_server(api: String, custom: String) -> String {
         return "".to_owned();
     }
     let mut res = get_api_server_(api, custom);
+    // [LOCAL] privacy: 공식 API 서버(*.rustdesk.com)는 사용하지 않는다.
+    if is_public(&res) {
+        return "".to_owned();
+    }
     if res.ends_with('/') {
         res.pop();
     }
@@ -1317,7 +1330,8 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    // [LOCAL] privacy: 기본 공식 API 서버(admin.rustdesk.com) 제거
+    "".to_owned()
 }
 
 #[inline]
@@ -1334,6 +1348,9 @@ pub fn is_public(url: &str) -> bool {
 }
 
 pub fn get_tcp_punch_enabled() -> bool {
+    // [LOCAL] relay-only: 직접 연결 경로 비활성화
+    #[allow(unreachable_code)]
+    return false;
     config::option2bool(
         keys::OPTION_ENABLE_TCP_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_TCP_PUNCH),
@@ -1341,6 +1358,9 @@ pub fn get_tcp_punch_enabled() -> bool {
 }
 
 pub fn get_udp_punch_enabled() -> bool {
+    // [LOCAL] relay-only: 직접 연결 경로 비활성화
+    #[allow(unreachable_code)]
+    return false;
     config::option2bool(
         keys::OPTION_ENABLE_UDP_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_UDP_PUNCH),
@@ -1348,6 +1368,9 @@ pub fn get_udp_punch_enabled() -> bool {
 }
 
 pub fn get_ipv6_punch_enabled() -> bool {
+    // [LOCAL] relay-only: 직접 연결 경로 비활성화
+    #[allow(unreachable_code)]
+    return false;
     config::option2bool(
         keys::OPTION_ENABLE_IPV6_PUNCH,
         &get_local_option(keys::OPTION_ENABLE_IPV6_PUNCH),
@@ -1355,6 +1378,9 @@ pub fn get_ipv6_punch_enabled() -> bool {
 }
 
 pub fn get_webrtc_enabled() -> bool {
+    // [LOCAL] relay-only: 직접 연결 경로 비활성화
+    #[allow(unreachable_code)]
+    return false;
     config::option2bool(
         keys::OPTION_ENABLE_WEBRTC,
         &get_local_option(keys::OPTION_ENABLE_WEBRTC),
@@ -2809,6 +2835,9 @@ async fn test_bind_ipv6() -> ResultType<SocketAddr> {
 }
 
 pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
+    // [LOCAL] privacy/relay-only: 제3자 STUN 서버로 IPv6 조회를 하지 않는다 (IPv6 펀칭도 사용 안 함).
+    #[allow(unreachable_code)]
+    return None;
     {
         // One look and one claim of the minute, under one lock: two connections arriving
         // together would otherwise both find it over and both probe.

@@ -25,6 +25,9 @@ type Message = RendezvousMessage;
 
 #[cfg(not(target_os = "ios"))]
 pub(super) fn start_listening() -> ResultType<()> {
+    // [LOCAL] privacy/relay-only: LAN 검색 응답(ID/호스트명/사용자명/MAC 노출) 비활성화
+    #[allow(unreachable_code)]
+    return Ok(());
     let addr = SocketAddr::from(([0, 0, 0, 0], get_broadcast_port()));
     let socket = std::net::UdpSocket::bind(addr)?;
     socket.set_read_timeout(Some(std::time::Duration::from_millis(1000)))?;
@@ -186,6 +189,11 @@ fn create_broadcast_sockets() -> Vec<UdpSocket> {
 }
 
 fn send_query() -> ResultType<Vec<UdpSocket>> {
+    // [LOCAL] privacy/relay-only: LAN 검색 브로드캐스트 비활성화
+    #[allow(unreachable_code)]
+    {
+        bail!("LAN discovery is disabled");
+    }
     let sockets = create_broadcast_sockets();
     if sockets.is_empty() {
         bail!("Found no bindable ipv4 addresses");

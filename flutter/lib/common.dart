@@ -4106,6 +4106,9 @@ void earlyAssert() {
 }
 
 void checkUpdate() {
+  // [LOCAL] privacy: 업데이트 확인 비활성화
+  return;
+  // ignore: dead_code
   if (!isWeb) {
     if (!bind.isCustomClient()) {
       platformFFI.registerEventHandler(

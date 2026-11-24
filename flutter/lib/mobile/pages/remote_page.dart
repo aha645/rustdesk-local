@@ -15,6 +15,7 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
 import '../../common.dart';
+import '../../common/ime_toggle.dart'; // [LOCAL] ime-toggle
 import '../../common/widgets/overlay.dart';
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/remote_input.dart';
@@ -311,6 +312,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       _iosKeyboardWorkaroundTimer = null;
       _timer?.cancel();
       _timer = Timer(kMobileDelaySoftKeyboardFocus, () {
+        if (ImeToggle.dialogOpen) return; // [LOCAL] ime-toggle 설정창 입력 중
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
             overlays: SystemUiOverlay.values);
         _mobileFocusNode.requestFocus();
@@ -380,6 +382,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // clipboard
       oldValue = '';
     }
+    // [LOCAL] ime-toggle: 한글 자판 입력을 원격지 두벌식 키 입력으로 변환
+    if (HangulKeyInput.handle(inputModel, oldValue, newValue)) return;
     // This length-only diff assumes the IME appends at the end. If an IME
     // leaves the caret inside paired punctuation, later insertions can replay
     // the closing symbol: "()" -> "(a)" sends ")" instead of "a". This is a
@@ -1004,7 +1008,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
   InputModel get inputModel => gFFI.inputModel;
 
   Widget wrap(String text, void Function() onPressed,
-      {bool? active, IconData? icon}) {
+      {bool? active, IconData? icon, void Function()? onLongPress}) {
     return TextButton(
         style: TextButton.styleFrom(
           minimumSize: Size(0, 0),
@@ -1021,6 +1025,7 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
             ? Icon(icon, size: 14, color: Colors.white)
             : Text(translate(text),
                 style: TextStyle(color: Colors.white, fontSize: 11)),
+        onLongPress: onLongPress,
         onPressed: onPressed);
   }
 
@@ -1070,6 +1075,9 @@ class _KeyHelpToolsState extends State<KeyHelpTools> {
       wrap(isMac ? ' Cmd ' : ' Win ', () {
         setState(() => inputModel.command = !inputModel.command);
       }, active: inputModel.command),
+      // [LOCAL] ime-toggle: 탭 = 설정된 한/영 조합 전송, 길게 = 설정
+      wrap('한/영', () => ImeToggle.send(inputModel),
+          onLongPress: ImeToggle.showSettingsDialog),
     ];
     final keys = <Widget>[
       wrap(

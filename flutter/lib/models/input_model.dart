@@ -22,6 +22,7 @@ import 'input_modifier_utils.dart';
 import 'local_flutter_shortcuts.dart';
 import 'relative_mouse_model.dart';
 import '../common.dart';
+import '../common/ime_toggle.dart'; // [LOCAL] ime-toggle
 import '../consts.dart';
 
 /// Mouse button enum.
@@ -845,6 +846,10 @@ class InputModel {
 
   KeyEventResult handleKeyEvent(KeyEvent e) {
     if (_localFlutterShortcuts.tryDispatch(e)) return KeyEventResult.handled;
+    // [LOCAL] ime-toggle: 한/영 키 -> 설정된 키 조합으로 전송
+    ImeToggle.logKeyEvent(e);
+    if (ImeToggle.handleKeyEvent(this, e)) return KeyEventResult.handled;
+    if (ImeToggle.passToTextField(e)) return KeyEventResult.ignored;
     if (isViewOnly) {
       if (isWeb && !isInputSourceFlutter) return KeyEventResult.ignored;
       _tryDispatchFlutterShortcut(e, releaseModifiers: false);

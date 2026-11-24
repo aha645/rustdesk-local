@@ -47,7 +47,7 @@ use hbb_common::{
     bail,
     config::{
         self, use_ws, Config, LocalConfig, PeerConfig, PeerInfoSerde, Resolution,
-        CONNECT_TIMEOUT, READ_TIMEOUT, RELAY_PORT, RENDEZVOUS_PORT, RENDEZVOUS_SERVERS,
+        CONNECT_TIMEOUT, READ_TIMEOUT, RELAY_PORT, RENDEZVOUS_PORT,
     },
     futures::future::{select_ok, BoxFuture, FutureExt},
     get_version_number, log,
@@ -436,6 +436,10 @@ impl Client {
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }
+        // [LOCAL] relay-only: IP / 도메인:포트 직접 접속은 허용하지 않는다.
+        if hbb_common::is_ip_str(peer) || hbb_common::is_domain_port_str(peer) {
+            bail!("Direct IP access is disabled. Only relay connections are allowed.");
+        }
         // to-do: remember the port for each peer, so that we can retry easier
         if hbb_common::is_ip_str(peer) {
             return Ok((
@@ -472,23 +476,28 @@ impl Client {
         } else {
             (peer, "", key, token)
         };
+        // [LOCAL] privacy: 공식 서버(ID@public, *.rustdesk.com)로는 접속하지 않는다.
+        if other_server == PUBLIC_SERVER || crate::is_public(other_server) {
+            bail!("Public RustDesk servers are disabled in this build.");
+        }
         let (rendezvous_server, servers, contained) = if other_server.is_empty() {
             crate::get_rendezvous_server(1_000).await
         } else {
             if other_server == PUBLIC_SERVER {
-                (
-                    check_port(RENDEZVOUS_SERVERS[0], RENDEZVOUS_PORT),
-                    RENDEZVOUS_SERVERS[1..]
-                        .iter()
-                        .map(|x| x.to_string())
-                        .collect(),
-                    true,
-                )
+                // [LOCAL] privacy: 공식 서버 목록은 비어 있으며 위에서 이미 차단됨
+                (String::new(), Vec::new(), true)
             } else {
                 (check_port(other_server, RENDEZVOUS_PORT), Vec::new(), true)
             }
         };
 
+        // [LOCAL] relay-only: ID/릴레이 서버가 설정되지 않았으면 접속하지 않는다.
+        if rendezvous_server.is_empty()
+            || rendezvous_server.starts_with(':')
+            || crate::is_public(&rendezvous_server)
+        {
+            bail!("ID/Relay server is not configured. Set it in Settings > Network > ID/Relay server.");
+        }
         // Same relay gate as the v6 socket below: under any forced relay the v6 punch cannot
         // be used, so probing v6 reachability is wasted work on every such connection.
         if crate::get_ipv6_punch_enabled() && !interface.is_force_relay() {
@@ -2986,9 +2995,9 @@ impl LoginConfigHandler {
         // Three scopes: what was decided about this PEER, what this CLIENT is set up as (proxy),
         // and what its TRANSPORT forces (ws). Only the first may be written back to the peer's
         // config — persisting the others would make a local setup a permanent peer property.
-        self.peer_relay =
-            config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
-                || force_relay;
+        // [LOCAL] relay-only: 모든 연결을 릴레이로 강제한다.
+        let _ = force_relay;
+        self.peer_relay = true;
         self.policy_relay = self.peer_relay || Config::is_proxy();
         self.force_relay = self.policy_relay || use_ws();
         if let Some((real_id, server, key)) = &self.other_server {
