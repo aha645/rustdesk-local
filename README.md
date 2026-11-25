@@ -55,7 +55,15 @@ rustdesk-local/        # 작업 폴더 (build-env 브랜치를 받은 폴더, �
 
 ## 0. 작업 폴더 받기
 
-이 README와 `env.sh`, `docker/`가 들어 있는 `build-env` 브랜치를 받습니다. 받은 폴더가 **작업 폴더**가 됩니다.
+**"어떻게 빌드하는지"를 받는 단계입니다.** 빌드 안내서와 도구 설정 스크립트가 들어 있는 `build-env` 브랜치를 받습니다. 받은 폴더가 **작업 폴더**가 됩니다. RustDesk 소스코드는 여기에 없고, 2장에서 작업 폴더 안의 `rustdesk/`로 따로 받습니다.
+
+| 파일 | 내용 |
+|---|---|
+| `README.md` | 이 안내서 |
+| `env.sh` | `source ./env.sh`를 하면 Rust, Flutter, Android SDK/NDK, vcpkg 등이 작업 폴더의 `tools/`를 쓰도록 경로와 환경변수를 설정함. 시스템 전역에는 손대지 않음 |
+| `docker/` | Ubuntu .deb 빌드용 Dockerfile과 스크립트(4장) |
+| `.gitignore` | `tools/`, `rustdesk/`, `dist/`를 이 저장소에서 제외 |
+
 ```bash
 git clone -b build-env https://github.com/aha645/rustdesk-local.git     # rustdesk-local/ 폴더가 생김
 # 다른 이름으로 받으려면: git clone -b build-env https://github.com/aha645/rustdesk-local.git 원하는이름
@@ -192,6 +200,12 @@ flutter precache --android
 
 ## 2. 소스 다운로드
 
+**"무엇을 빌드하는지"를 받는 단계입니다.** 실제로 빌드할 RustDesk 소스코드를 작업 폴더 안의 `rustdesk/`로 받습니다.
+- `main` 브랜치: 공식 RustDesk 소스(전체 이력) + 우리 수정 커밋 1개(한/영 입력, 외부 전송 차단/릴레이 전용)
+- 서브모듈 `libs/hbb_common`: 같은 저장소의 `hbb_common-local` 브랜치(공식 서버, STUN, nip.io, 업데이트 URL 제거)
+- `--recurse-submodules`를 빼면 `libs/hbb_common`이 비어서 빌드가 실패합니다.
+- 1장(도구 설치)과 순서를 바꿔도 됩니다.
+
 **내 GitHub 저장소에서 받기 (수정본, 권장)**
 ```bash
 source ./env.sh          # 작업 폴더에서 실행
@@ -210,71 +224,112 @@ git clone --recurse-submodules https://github.com/rustdesk/rustdesk.git
 
 ---
 
-## 3. 빌드 (arm64-v8a)
+## 3. Android 빌드 (arm64-v8a)
+
+Android 앱은 두 부분으로 되어 있습니다.
+- **Rust 라이브러리(`librustdesk.so`):** 원격 접속, 화면 전송, 키 입력 전송 같은 실제 기능
+- **Flutter(Dart) 화면:** 위 기능을 쓰는 UI
+
+빌드 순서는 **C/C++ 의존성(3-1) → Dart↔Rust 연결 코드(3-2) → Rust 라이브러리(3-3) → APK 패키징(3-4)**입니다.
+대상 ABI `arm64-v8a`는 최근 대부분의 64비트 Android 휴대폰입니다. 다른 ABI는 맨 아래 표를 참고하세요.
 
 ```bash
-source ./env.sh          # 작업 폴더에서 실행
+source ./env.sh          # 작업 폴더에서 실행 — 도구 경로(tools/)와 빌드용 환경변수 설정
 cd $RD_ROOT/rustdesk
 git branch --show-current      # 빌드 기준: main(서버에서 받은 경우) 또는 local/privacy-relay-only(작업 PC)
-git submodule update           # 서브모듈을 브랜치가 가리키는 커밋으로 맞춤
+git submodule update           # 서브모듈(libs/hbb_common)을 이 브랜치가 가리키는 커밋으로 맞춤
 ```
-- `local/ime-toggle`이나 `master`에서 빌드하면 보안 수정이 빠집니다.
+- **브랜치 확인:** `local/ime-toggle`이나 `master`에서 빌드하면 보안 수정이 빠집니다.
+- **`git submodule update`:** 브랜치를 바꾼 뒤 이것을 안 하면, 서브모듈이 다른 커밋에 머물러 보안 수정이 빠진 채로 빌드될 수 있습니다.
 - 앱의 "빌드 날짜"는 **Rust 라이브러리**(3-3)를 빌드한 시각입니다. Dart만 고치고 3-4만 다시 하면 날짜는 바뀌지 않습니다.
 
-### 3-1. vcpkg 네이티브 의존성 (약 5분)
+### 3-1. C/C++ 네이티브 의존성 (vcpkg, 처음 약 5분)
 
 ```bash
 ./flutter/build_android_deps.sh arm64-v8a
 ```
+- **무엇을:** 영상/음성 코덱 같은 C/C++ 라이브러리(libvpx, aom, opus, libyuv, ffmpeg 등)를 vcpkg로 Android(arm64)용으로 빌드합니다.
+  - 결과는 `$VCPKG_ROOT/installed/arm64-android/`에 들어갑니다.
+  - 일부는 빌드 PC용(`x64-linux`)으로도 빌드됩니다. `vcpkg.json`에 host 의존성으로 지정돼 있기 때문입니다.
+- **왜:** 3-3에서 Rust 코드가 이 라이브러리들을 링크합니다. 없으면 Rust 빌드가 링크 단계에서 실패합니다.
+- 한 번 빌드하면 캐시가 남아서, 다음부터는 거의 바로 끝납니다.
 
-### 3-2. Flutter-Rust 브리지 생성 (Flutter 3.22.3)
+### 3-2. Dart↔Rust 연결 코드 생성 (flutter_rust_bridge, Flutter 3.22.3)
+
+Dart 화면이 Rust 함수를 부르려면 양쪽을 잇는 코드가 필요합니다. 이 코드는 저장소에 포함되지 않아서(`.gitignore`) 직접 생성해야 합니다.
+- 입력: `src/flutter_ffi.rs`
+- 생성되는 파일: `flutter/lib/generated_bridge*.dart`, `src/bridge_generated*.rs`, `bridge_generated.h`
 
 ```bash
-export PATH=$RD_TOOLS/flutter-3.22.3/bin:$PATH    # 이 단계에서만 3.22.3 사용
-sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-(cd flutter && flutter pub get)
+export PATH=$RD_TOOLS/flutter-3.22.3/bin:$PATH                              # ①
+sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml   # ②
+(cd flutter && flutter pub get)                                              # ③
 flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
     --dart-output ./flutter/lib/generated_bridge.dart \
     --c-output ./flutter/macos/Runner/bridge_generated.h \
     --llvm-path $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64 \
-    --llvm-compiler-opts="-I$_NDK_CLANG_INC"
-cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
-git checkout flutter/pubspec.yaml flutter/pubspec.lock     # pubspec 원복
-export PATH=${PATH#$RD_TOOLS/flutter-3.22.3/bin:}          # 3.24.5 로 복귀 (또는 env.sh 다시 source)
+    --llvm-compiler-opts="-I$_NDK_CLANG_INC"                                 # ④
+cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h   # ⑤
+git checkout flutter/pubspec.yaml flutter/pubspec.lock                       # ⑥
+export PATH=${PATH#$RD_TOOLS/flutter-3.22.3/bin:}                            # ⑦
 ```
+| 번호 | 하는 일 | 이유 |
+|---|---|---|
+| ① | 이 단계에서만 Flutter **3.22.3** 사용 | 공식 CI(`bridge.yml`)가 연결 코드를 3.22.3으로 생성합니다. 같은 버전을 써야 생성 결과가 APK 빌드(3.24.5)와 맞습니다. |
+| ② | `extended_text`를 14 → 13으로 **임시로** 낮춤 | `extended_text 14`는 3.22.3에 들어 있는 Dart보다 새 버전을 요구해서 ③이 실패합니다. CI도 이 단계에서만 같은 `sed`를 씁니다. |
+| ③ | Dart 패키지 받기 | 코드 생성기가 Dart 쪽 코드 생성(freezed, build_runner)에 이 패키지들을 씁니다. |
+| ④ | 연결 코드 생성 | `--llvm-path`: C 헤더를 읽는 ffigen이 libclang이 필요합니다. apt로 설치하지 않고 NDK에 들어 있는 것을 씁니다. `--llvm-compiler-opts`: NDK libclang은 기본 헤더(`stdbool.h`)를 스스로 못 찾습니다. 그러면 `bool`이 잘못된 타입으로 생성되어 3-4에서 Dart 컴파일이 실패합니다. 그래서 헤더 경로를 직접 지정합니다. |
+| ⑤ | 생성된 C 헤더를 iOS 쪽에도 복사 | CI와 동일합니다. Android 빌드에는 쓰이지 않습니다. |
+| ⑥ | `pubspec.yaml`/`pubspec.lock` **원복** | ②는 생성용 임시 변경입니다. 원복하지 않으면 3-4의 APK가 원래와 다른 패키지 버전(13)으로 빌드됩니다. 또 git에 수정 파일로 남아 커밋과 rebase를 방해합니다. |
+| ⑦ | PATH에서 3.22.3 제거 → 3.24.5로 복귀 | 3-4는 3.24.5로 빌드해야 합니다. `source ./env.sh`를 다시 해도 됩니다. |
 
-확인: `grep "typedef bool" flutter/lib/generated_bridge.dart` 결과가 **없어야** 정상입니다.
+확인: `grep "typedef bool" flutter/lib/generated_bridge.dart` 결과가 **없어야** 정상입니다. 결과가 나오면 ④의 `--llvm-compiler-opts`가 빠진 것입니다.
 
-### 3-3. Rust 라이브러리 (librustdesk.so)
+### 3-3. Rust 라이브러리 빌드 (librustdesk.so)
 
 ```bash
-./flutter/ndk_arm64.sh
+./flutter/ndk_arm64.sh                                              # ①
 # = cargo ndk --platform 21 --target aarch64-linux-android build --locked --release --features flutter,hwcodec
 
 J=flutter/android/app/src/main/jniLibs/arm64-v8a
 mkdir -p $J
-cp target/aarch64-linux-android/release/liblibrustdesk.so $J/librustdesk.so
-cp $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $J/
+cp target/aarch64-linux-android/release/liblibrustdesk.so $J/librustdesk.so      # ②
+cp $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $J/   # ③
 ```
+| 번호 | 하는 일 | 이유 |
+|---|---|---|
+| ① | Rust를 Android arm64용으로 빌드 | `cargo ndk`가 NDK의 컴파일러와 링커, sysroot를 자동으로 연결합니다. `--platform 21`은 최소 Android API 21입니다. `--locked`는 `Cargo.lock` 버전 그대로 빌드합니다(재현성). `--features flutter,hwcodec`는 Flutter UI 연동과 하드웨어 코덱입니다. bindgen이 NDK 헤더를 쓰도록 하는 설정은 `env.sh`의 `LIBCLANG_PATH`, `BINDGEN_EXTRA_CLANG_ARGS_*`에 들어 있습니다. |
+| ② | `liblibrustdesk.so` → `jniLibs/arm64-v8a/librustdesk.so`로 복사 | Rust 라이브러리 이름이 `librustdesk`라서 결과 파일이 `liblibrustdesk.so`가 됩니다. 앱은 `System.loadLibrary("rustdesk")`(`ffi.kt`)로 **`librustdesk.so`**를 찾으므로 이름을 바꿉니다. `jniLibs/<ABI>/`에 있는 `.so`는 Gradle이 APK에 자동으로 넣습니다. |
+| ③ | NDK의 `libc++_shared.so`도 함께 넣음 | C++로 된 의존성이 NDK의 공유 C++ 런타임을 씁니다. APK에 이 파일이 없으면 앱 실행 시 라이브러리 로드에 실패합니다(`dlopen failed: library "libc++_shared.so" not found`). |
 
 ### 3-4. APK 빌드 (Flutter 3.24.5)
 
 ```bash
-sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
-sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle   # CI처럼 디버그 키로 서명
+sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties   # ①
+sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle               # ②
 cd flutter
-flutter build apk --release --target-platform android-arm64 --split-per-abi
+flutter build apk --release --target-platform android-arm64 --split-per-abi                             # ③
 ```
+| 번호 | 하는 일 | 이유 |
+|---|---|---|
+| ① | Gradle 메모리를 1GB → 2GB로 늘림 | 기본값 1GB로는 이 앱의 release 빌드(R8 축소, dex 변환) 중 메모리가 부족해 실패할 수 있습니다. CI도 같은 `sed`를 씁니다. |
+| ② | release 빌드를 **디버그 키로 서명**하게 바꿈 | `build.gradle`의 release 서명은 `key.properties`(RustDesk 공식 서명 키)를 읽습니다. 그 키가 없으면 서명할 수 없어 설치 가능한 APK가 나오지 않습니다. CI도 공식 키로 따로 서명하기 전에는 이렇게 디버그 키를 씁니다. 그래서 공식 앱과 서명이 달라, 공식 앱이 깔려 있으면 먼저 지워야 설치됩니다(5-1). |
+| ③ | APK 빌드 | `--release`: 최적화 빌드. `--target-platform android-arm64`: arm64용 Dart 코드만 컴파일합니다. `--split-per-abi`: ABI별로 APK를 나눠서 arm64용 APK만 만듭니다(크기 절약). 3-3에서 넣은 `jniLibs`가 포함됩니다. |
 
 **결과물:** `rustdesk/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`
 
-빌드가 끝나면 `sed`로 바꾼 두 파일을 원복합니다(커밋하지 않음).
+빌드가 끝나면 **①②에서 `sed`로 바꾼 두 파일을 반드시 원복합니다.**
 ```bash
 cd $RD_ROOT/rustdesk
-git restore flutter/android/app/build.gradle flutter/android/gradle.properties
+git restore flutter/android/app/build.gradle flutter/android/gradle.properties     # 빌드용 임시 변경 원복
+git status --short                                                                 # 아무것도 안 나오면 정상
 cp flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk
 ```
-설치와 테스트는 5장을 참고하세요.
+- **왜 원복하나:** ①②는 "이 PC에서 빌드하기 위한 설정"이지 소스 수정이 아닙니다.
+  - 그대로 두면 git에 수정된 파일로 남습니다. 그러면 `git switch`, `git rebase`가 "커밋하지 않은 변경이 있다"며 거부되거나, 실수로 커밋에 섞여 들어갑니다.
+  - 특히 ②가 커밋되면 이후 누가 빌드해도 공식 서명 설정이 사라집니다.
+  - 그래서 빌드할 때마다 `sed`로 적용하고, 끝나면 `git restore`로 되돌립니다. CI도 빌드할 때만 같은 `sed`를 적용합니다.
+- 설치와 테스트는 5장을 참고하세요.
 
 ### 다른 ABI
 
