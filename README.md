@@ -3,14 +3,14 @@
 공식 저장소 CI(`.github/workflows/flutter-build.yml`의 `build-rustdesk-android` job,
 `ubuntu-24.04` 러너)와 `.github/workflows/bridge.yml`을 분석해서 로컬에서 재현한 절차입니다.
 
-**원칙: 모든 도구는 이 폴더(`/home/liky/PRJ/07.RustDesk/tools`) 안에 설치합니다.**
+**원칙: 모든 도구는 작업 폴더 안의 `tools/`에 설치합니다.**
 전역 설치(apt, `~/.cargo`, `~/.rustup`, `~/.gradle`, `~/.pub-cache` 등)를 하지 않아서 다른 프로그램에 영향을 주지 않습니다.
 모든 경로와 환경변수는 `env.sh` 한 파일에 모여 있습니다.
 
 ## 폴더 구조
 
 ```
-07.RustDesk/
+rustdesk-local/        # 작업 폴더 (build-env 브랜치를 받은 폴더, 이름은 받을 때 바꿀 수 있음)
 ├── README.md          # 이 문서
 ├── env.sh             # 빌드 환경변수 (source env.sh)
 ├── rustdesk/          # 소스코드 (git clone)
@@ -53,6 +53,22 @@
 
 ---
 
+## 0. 작업 폴더 받기
+
+이 README와 `env.sh`, `docker/`가 들어 있는 `build-env` 브랜치를 받습니다. 받은 폴더가 **작업 폴더**가 됩니다.
+```bash
+git clone -b build-env https://github.com/aha645/rustdesk-local.git     # rustdesk-local/ 폴더가 생김
+# 다른 이름으로 받으려면: git clone -b build-env https://github.com/aha645/rustdesk-local.git 원하는이름
+cd rustdesk-local
+```
+- Private 저장소이므로 먼저 `gh auth login`으로 로그인해야 합니다.
+- 작업 폴더는 원하는 곳 어디에 두어도 됩니다. `env.sh`는 자기 위치를 기준으로 경로를 정합니다.
+  - `$RD_ROOT`: 작업 폴더
+  - `$RD_TOOLS`: 작업 폴더의 `tools/`
+- 이 문서의 명령은 **작업 폴더에서** `source ./env.sh`를 한 뒤 `$RD_ROOT` 기준으로 실행합니다.
+
+---
+
 ## 1. 환경설정
 
 > CI는 apt로 clang, nasm, libclang-dev, gcc-multilib, openjdk-17 등을 설치하지만,
@@ -62,7 +78,7 @@
 > - JDK: 시스템 JDK 21
 
 ```bash
-cd /home/liky/PRJ/07.RustDesk
+cd rustdesk-local        # 작업 폴더 (0장에서 받은 폴더)
 mkdir -p tools && cd tools
 ```
 
@@ -115,13 +131,13 @@ git clone https://github.com/microsoft/vcpkg.git
 mkdir -p src && cd src
 wget -q https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
 tar xf nasm-2.16.03.tar.xz && cd nasm-2.16.03
-./configure --prefix=/home/liky/PRJ/07.RustDesk/tools/nasm && make -j$(nproc) && make install
-cd /home/liky/PRJ/07.RustDesk/tools
+./configure --prefix="$(cd ../.. && pwd)/nasm" && make -j$(nproc) && make install   # tools/nasm 에 설치
+cd ../..                 # tools/ 로 돌아감
 ```
 
 ### 1-7. 환경변수 파일 `env.sh`
 
-이후 모든 단계는 **새 셸에서 `source /home/liky/PRJ/07.RustDesk/env.sh` 후** 실행합니다.
+이후 모든 단계는 **새 셸에서 작업 폴더로 이동해 `source ./env.sh`를 한 뒤** 실행합니다.
 
 ```bash
 # RustDesk Android build environment (project-local). Usage: source env.sh
@@ -155,7 +171,7 @@ export BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android="--sysroot=$_NDK_SYSROOT -i
 ### 1-8. SDK 패키지, cargo 도구, Flutter 패치
 
 ```bash
-source /home/liky/PRJ/07.RustDesk/env.sh
+source ./env.sh          # 작업 폴더에서 실행
 
 # Android SDK (compileSdk 36)
 yes | sdkmanager --licenses
@@ -178,9 +194,8 @@ flutter precache --android
 
 **내 GitHub 저장소에서 받기 (수정본, 권장)**
 ```bash
-# 문서/스크립트 (이 README, env.sh, docker/) — 작업 폴더가 됨
-git clone -b build-env https://github.com/aha645/rustdesk-local.git /home/liky/PRJ/07.RustDesk
-cd /home/liky/PRJ/07.RustDesk
+source ./env.sh          # 작업 폴더에서 실행
+cd $RD_ROOT
 # 소스: main = 업스트림 + 수정 커밋 1개. 서브모듈은 같은 저장소의 hbb_common-local 브랜치
 git clone -b main --recurse-submodules https://github.com/aha645/rustdesk-local.git rustdesk
 git -C rustdesk submodule status     # 45ae7e6 (hbb_common-local) 이면 정상
@@ -189,7 +204,7 @@ git -C rustdesk submodule status     # 45ae7e6 (hbb_common-local) 이면 정상
 
 **원본(업스트림)만 받기**
 ```bash
-cd /home/liky/PRJ/07.RustDesk
+cd $RD_ROOT
 git clone --recurse-submodules https://github.com/rustdesk/rustdesk.git
 ```
 
@@ -198,7 +213,7 @@ git clone --recurse-submodules https://github.com/rustdesk/rustdesk.git
 ## 3. 빌드 (arm64-v8a)
 
 ```bash
-source /home/liky/PRJ/07.RustDesk/env.sh
+source ./env.sh          # 작업 폴더에서 실행
 cd $RD_ROOT/rustdesk
 git branch --show-current      # 빌드 기준: main(서버에서 받은 경우) 또는 local/privacy-relay-only(작업 PC)
 git submodule update           # 서브모듈을 브랜치가 가리키는 커밋으로 맞춤
@@ -412,7 +427,7 @@ ls -la "$RD_ROOT/dist"
 ### 4-6. 실행
 
 ```bash
-cd /home/liky/PRJ/07.RustDesk
+cd $RD_ROOT
 sg docker -c ./docker/run-linux-build.sh 2>&1 | tee tools/docker-linux-build.log
 # (docker 그룹에 다시 로그인한 뒤라면) ./docker/run-linux-build.sh
 ```
@@ -441,7 +456,7 @@ rm -rf tools/target-linux-jammy tools/vcpkg-installed-jammy tools/vcpkg-bincache
 2. **설정 → 개발자 옵션 → USB 디버깅**을 켭니다.
 3. USB로 PC에 연결하고, 휴대폰에 뜨는 "USB 디버깅 허용"을 승인합니다.
 ```bash
-source /home/liky/PRJ/07.RustDesk/env.sh
+source ./env.sh          # 작업 폴더에서 실행
 adb devices -l                     # "device" 로 보여야 함 ("unauthorized" 면 휴대폰에서 허용)
 adb install -r $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk
 adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime   # 설치 시각 확인
@@ -536,7 +551,7 @@ adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime   # 설�
 `IME_DEBUG` 빌드에서만 입력창 변화, 받은 키 이벤트, 원격지로 보낸 키를 logcat에 `[ime-dbg]`로 남깁니다. 일반 빌드에는 들어가지 않습니다. **입력한 글자가 로그에 남으니 비밀번호는 입력하지 마세요.**
 
 ```bash
-source /home/liky/PRJ/07.RustDesk/env.sh
+source ./env.sh          # 작업 폴더에서 실행
 cd $RD_ROOT/rustdesk && git switch local/privacy-relay-only && git submodule update
 
 # 1) 진단용 APK 빌드 (일반 빌드와 같고 --dart-define=IME_DEBUG=true 만 추가)
@@ -780,7 +795,7 @@ git log -1 --format=%B                                     # 커밋 메시지 �
 |---|---|---|
 | `main` | 업스트림 master + **커밋 1개**(한/영 + 보안). 빌드 기준 | `rustdesk/`의 `publish` |
 | `hbb_common-local` | 서브모듈 수정본 (업스트림 hbb_common + 커밋 1개) | `rustdesk/libs/hbb_common`의 `local/privacy-relay-only` |
-| `build-env` | 이 README, env.sh, docker 스크립트, .gitignore | 상위 폴더 `07.RustDesk/`의 `master` |
+| `build-env` | 이 README, env.sh, docker 스크립트, .gitignore | 작업 폴더의 `master` |
 
 `main`의 `.gitmodules`는 서브모듈 주소를 **같은 저장소**(`https://github.com/aha645/rustdesk-local.git`, 브랜치 `hbb_common-local`)로 가리킵니다. 그래서 저장소 하나로 받아서 빌드할 수 있습니다.
 
@@ -810,8 +825,8 @@ gh repo edit aha645/rustdesk-local --default-branch main
 
 **새로 받아서 빌드할 때**
 ```bash
-git clone -b build-env https://github.com/aha645/rustdesk-local.git 07.RustDesk
-cd 07.RustDesk
+git clone -b build-env https://github.com/aha645/rustdesk-local.git     # 작업 폴더 rustdesk-local/
+cd rustdesk-local
 git clone -b main --recurse-submodules https://github.com/aha645/rustdesk-local.git rustdesk
 # 이후 1장(환경설정) → 3장(빌드). 서브모듈은 같은 저장소를 한 번 더 받습니다(약 100MB).
 ```
