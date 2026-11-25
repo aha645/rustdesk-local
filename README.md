@@ -1,4 +1,4 @@
-# RustDesk Android 빌드 가이드 (Ubuntu 24.04, 로컬 설치)
+# RustDesk Android 빌드 가이드 (Ubuntu / macOS x86_64, 로컬 설치)
 
 공식 저장소 CI(`.github/workflows/flutter-build.yml`의 `build-rustdesk-android` job,
 `ubuntu-24.04` 러너)와 `.github/workflows/bridge.yml`을 분석해서 로컬에서 재현한 절차입니다.
@@ -15,6 +15,7 @@ rustdesk-local/        # 작업 폴더 (build-env 브랜치를 받은 폴더, �
 ├── env.sh             # 빌드 환경변수 (source env.sh)
 ├── rustdesk/          # 소스코드 (git clone)
 ├── docker/            # Linux x86_64 Docker 빌드 (Dockerfile, 스크립트)
+├── macos/             # macOS 데스크톱 빌드 스크립트 (6장)
 ├── dist/              # 최종 빌드 결과물 (apk, deb)
 └── tools/             # 로컬 설치 도구
     ├── cargo/  rustup/          # Rust 1.75 (CARGO_HOME / RUSTUP_HOME)
@@ -62,6 +63,7 @@ rustdesk-local/        # 작업 폴더 (build-env 브랜치를 받은 폴더, �
 | `README.md` | 이 안내서 |
 | `env.sh` | `source ./env.sh`를 하면 Rust, Flutter, Android SDK/NDK, vcpkg 등이 작업 폴더의 `tools/`를 쓰도록 경로와 환경변수를 설정함. 시스템 전역에는 손대지 않음 |
 | `docker/` | Ubuntu .deb 빌드용 Dockerfile과 스크립트(4장) |
+| `macos/build-macos.sh` | macOS 데스크톱(.dmg) 빌드 스크립트(6장) |
 | `.gitignore` | `tools/`, `rustdesk/`, `dist/`를 이 저장소에서 제외 |
 
 ```bash
@@ -88,10 +90,29 @@ cd rustdesk-local
 >
 > 이렇게 하면 다른 프로그램이 쓰는 시스템 도구 버전에 영향을 주지 않습니다. 지울 때도 `tools/`만 지우면 됩니다.
 
+**지원하는 빌드 PC:** Ubuntu Linux x86_64(24.04에서 검증), macOS x86_64(Intel Mac)
+- Mac 쪽 절차는 Linux에서 검증한 절차를 Mac용 파일로 바꾼 것이고, **아직 실제 Mac에서 끝까지 빌드해 보지는 않았습니다.**
+
+**Mac에서만 먼저 할 것**
+```bash
+xcode-select --install          # ① 컴파일러(clang), make, git 등 명령줄 도구
+# ② JDK 17 또는 21 설치 (택1): Homebrew → brew install openjdk@21 / 또는 Adoptium Temurin 설치 파일
+/usr/libexec/java_home -V       # ③ 설치된 JDK 목록 확인 (env.sh 가 21 → 17 순서로 자동 선택)
+```
+| 번호 | 이유 |
+|---|---|
+| ① | Mac에는 기본으로 C 컴파일러가 없습니다. vcpkg(C/C++ 라이브러리), nasm 소스 빌드, Rust 링크에 필요합니다. |
+| ② | Gradle(APK 빌드)이 JDK를 씁니다. Ubuntu는 시스템 JDK를 쓰고, Mac은 따로 설치해야 합니다. |
+| ③ | `env.sh`는 `JAVA_HOME`이 비어 있으면 `/usr/libexec/java_home`으로 JDK를 찾습니다. 다른 JDK를 쓰려면 `source ./env.sh` 전에 `export JAVA_HOME=…`을 하세요. |
+
+**공통 시작**
 ```bash
 cd rustdesk-local        # 작업 폴더 (0장에서 받은 폴더)
+case "$(uname -s)" in Darwin) OS=mac ;; *) OS=linux ;; esac   # 다운로드 파일 선택용 (linux / mac)
 mkdir -p tools && cd tools   # 이후 1-1 ~ 1-6은 tools/ 안에서 실행
 ```
+- `OS` 변수는 아래 다운로드 명령에서 Linux용 / Mac용 파일 이름을 고르는 데 씁니다. 셸을 새로 열었다면 다시 실행하세요.
+- 다운로드는 `curl -fL -o`를 씁니다. Mac에는 `wget`이 기본으로 없기 때문입니다. `-f`는 실패하면(404 등) 오류로 멈추고, `-L`은 리다이렉트를 따라갑니다.
 
 ### 1-1. Rust 1.75 (로컬, 셸 rc 파일 수정 안 함)
 
@@ -104,43 +125,59 @@ curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path \
 | 번호 | 이유 |
 |---|---|
 | ① | rustup은 기본으로 `~/.cargo`, `~/.rustup`(홈 전역)에 설치합니다. 이 두 변수를 먼저 지정해서 `tools/cargo`, `tools/rustup`에 설치되게 합니다. |
-| ② | `--no-modify-path`: `~/.bashrc`, `~/.profile`에 PATH를 추가하지 않습니다(PATH는 `env.sh`가 설정). `1.75`: CI의 `RUST_VERSION`과 같은 버전입니다(최신 Rust는 의존성과 맞지 않을 수 있음). `--profile minimal -c rustfmt`: 필요한 구성요소만 받습니다(rustfmt는 브리지 생성기가 사용). `-t aarch64-linux-android`: Android arm64용 표준 라이브러리입니다. |
+| ② | Linux와 Mac 모두 같은 명령입니다(rustup이 PC 종류를 알아서 판단). `--no-modify-path`: `~/.bashrc`, `~/.zshrc`, `~/.profile`에 PATH를 추가하지 않습니다(PATH는 `env.sh`가 설정). `1.75`: CI의 `RUST_VERSION`과 같은 버전입니다(최신 Rust는 의존성과 맞지 않을 수 있음). `--profile minimal -c rustfmt`: 필요한 구성요소만 받습니다(rustfmt는 브리지 생성기가 사용). `-t aarch64-linux-android`: Android arm64용 표준 라이브러리입니다. |
 
 ### 1-2. Flutter 3.24.5 / 3.22.3
 
 ```bash
 for v in 3.24.5 3.22.3; do
-  wget -q https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${v}-stable.tar.xz
-  mkdir -p flutter-$v && tar xf flutter_linux_${v}-stable.tar.xz -C flutter-$v --strip-components=1
-  rm flutter_linux_${v}-stable.tar.xz
+  if [ "$OS" = mac ]; then        # Mac(Intel): zip
+    curl -fL -o flutter.zip https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_${v}-stable.zip
+    unzip -q flutter.zip && mv flutter flutter-$v && rm flutter.zip
+  else                            # Linux: tar.xz
+    curl -fL -o flutter.tar.xz https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${v}-stable.tar.xz
+    mkdir -p flutter-$v && tar xf flutter.tar.xz -C flutter-$v --strip-components=1 && rm flutter.tar.xz
+  fi
 done
 ```
 - **두 버전이 필요한 이유:** APK 빌드는 **3.24.5**(CI의 `ANDROID_FLUTTER_VERSION`), Dart↔Rust 연결 코드 생성은 **3.22.3**(CI `bridge.yml`)을 씁니다(3-2 참고).
-- `--strip-components=1`: 압축 안의 최상위 `flutter/` 폴더를 벗겨서 `flutter-<버전>/` 폴더에 바로 풉니다. 두 버전이 같은 이름으로 겹치지 않게 하기 위해서입니다.
+- `--strip-components=1` (Linux) / `mv flutter flutter-$v` (Mac): 압축 안의 최상위 폴더 이름이 `flutter/`로 같아서, 두 버전이 겹치지 않게 `flutter-<버전>/`으로 둡니다.
+- Mac용은 zip, Linux용은 tar.xz로 배포되어 푸는 명령이 다릅니다. Apple Silicon용은 `flutter_macos_arm64_…`이지만, 이 문서는 Intel(x86_64) 기준입니다.
 - 압축 파일은 풀고 나면 필요 없어서 지웁니다(약 700MB).
 
 ### 1-3. Android NDK r28c
 
 ```bash
-wget -q https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
-unzip -q android-ndk-r28c-linux.zip && rm android-ndk-r28c-linux.zip
+if [ "$OS" = mac ]; then          # Mac: .dmg 디스크 이미지 안의 NDK 폴더를 꺼냄
+  curl -fL -o ndk.dmg https://dl.google.com/android/repository/android-ndk-r28c-darwin.dmg
+  hdiutil attach -nobrowse -mountpoint /tmp/ndk-r28c ndk.dmg
+  cp -R /tmp/ndk-r28c/AndroidNDK*.app/Contents/NDK android-ndk-r28c
+  hdiutil detach /tmp/ndk-r28c && rm ndk.dmg
+else                              # Linux: zip
+  curl -fL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+  unzip -q ndk.zip && rm ndk.zip
+fi
+ls android-ndk-r28c/toolchains/llvm/prebuilt/   # linux-x86_64 또는 darwin-x86_64 가 보이면 정상
 ```
 - **NDK:** Rust와 C/C++ 코드를 Android용으로 컴파일하는 컴파일러, 링커, 헤더 모음입니다.
 - **r28c:** CI의 `NDK_VERSION`과 같은 버전입니다. 버전이 다르면 vcpkg나 Rust 빌드에서 헤더/링크 오류가 날 수 있습니다.
 - NDK에 들어 있는 clang/libclang을 bindgen과 ffigen에도 씁니다. 그래서 apt로 clang을 설치하지 않아도 됩니다.
+- **Mac은 zip이 아니라 `.dmg`로 배포됩니다.** `hdiutil attach`로 이미지를 연결합니다(`-nobrowse`: Finder에 띄우지 않음). 그 안의 `AndroidNDK*.app/Contents/NDK`가 실제 NDK라서, 이것을 Linux와 같은 이름(`android-ndk-r28c`)으로 복사합니다. 그러면 `env.sh`와 나머지 명령을 그대로 쓸 수 있습니다.
+- NDK 안의 도구 폴더 이름은 Linux가 `linux-x86_64`, Mac이 `darwin-x86_64`입니다. `env.sh`가 OS를 보고 `NDK_HOST_TAG`로 자동 선택합니다.
 
 ### 1-4. Android SDK
 
 ```bash
-wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+curl -fL -o cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-${OS}-11076708_latest.zip   # OS = linux / mac
 mkdir -p android-sdk/cmdline-tools
-unzip -q commandlinetools-linux-11076708_latest.zip -d android-sdk/cmdline-tools
+unzip -q cmdline-tools.zip -d android-sdk/cmdline-tools
 mv android-sdk/cmdline-tools/cmdline-tools android-sdk/cmdline-tools/latest
-rm commandlinetools-linux-11076708_latest.zip
+rm cmdline-tools.zip
 ```
 - **SDK:** Gradle이 APK를 만들 때 쓰는 Android 플랫폼(`android.jar`)과 build-tools(aapt2, d8, apksigner)입니다. Android Studio 없이 명령줄 도구(`sdkmanager`)만 받습니다.
 - `mv … latest`: `sdkmanager`는 자기가 `cmdline-tools/latest/` 아래에 있어야 SDK 위치를 제대로 인식합니다. 압축을 풀면 `cmdline-tools/cmdline-tools/`가 되므로 이름을 바꿉니다.
 - 실제 플랫폼과 build-tools는 1-8에서 `sdkmanager`로 받습니다.
+- 파일 이름만 OS별로 다릅니다(`commandlinetools-linux-…` / `commandlinetools-mac-…`). 그래서 `${OS}`로 고릅니다.
 
 ### 1-5. vcpkg (CI와 동일 커밋)
 
@@ -151,19 +188,20 @@ git clone https://github.com/microsoft/vcpkg.git
 - **vcpkg:** C/C++ 라이브러리(libvpx, opus, aom, ffmpeg 등)를 받아서 빌드해 주는 패키지 관리자입니다(3-1에서 사용).
 - **특정 커밋으로 checkout:** CI의 `VCPKG_COMMIT_ID`와 같습니다. 라이브러리 버전이 고정되어 CI와 같은 결과가 나옵니다.
 - `bootstrap-vcpkg.sh`: `vcpkg` 실행 파일을 받습니다. `-disableMetrics`: 사용 통계를 Microsoft로 보내지 않습니다.
+- Linux와 Mac 모두 같은 명령입니다. Mac에서 3-1을 할 때 vcpkg가 도구(`pkg-config`, `autoconf` 등)가 없다고 하면, 오류 메시지에 나온 것을 Homebrew로 설치하세요.
 
 ### 1-6. nasm (vcpkg 호스트용 aom/libvpx 빌드에 필요)
 
 ```bash
 mkdir -p src && cd src
-wget -q https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
+curl -fL -o nasm-2.16.03.tar.xz https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
 tar xf nasm-2.16.03.tar.xz && cd nasm-2.16.03
-./configure --prefix="$(cd ../.. && pwd)/nasm" && make -j$(nproc) && make install   # tools/nasm 에 설치
+./configure --prefix="$(cd ../.. && pwd)/nasm" && make -j"$(getconf _NPROCESSORS_ONLN)" && make install   # tools/nasm 에 설치
 cd ../..                 # tools/ 로 돌아감
 ```
 - **왜 필요:** 3-1에서 vcpkg가 빌드 PC용(x64-linux) aom/libvpx도 함께 빌드합니다. 이때 x86 어셈블러인 nasm이 없으면 실패합니다(`Could not find nasm`).
 - **왜 소스 빌드:** apt로 설치하면 시스템 전역에 들어갑니다. 그래서 소스를 받아 `--prefix`로 `tools/nasm`에만 설치합니다. PATH는 `env.sh`가 추가합니다.
-- `make -j$(nproc)`: CPU 코어 수만큼 병렬로 빌드합니다.
+- `make -j"$(getconf _NPROCESSORS_ONLN)"`: CPU 코어 수만큼 병렬로 빌드합니다. `nproc`은 Mac에 없어서 양쪽에 있는 `getconf`를 씁니다.
 
 ### 1-7. 환경변수 파일 `env.sh`
 
@@ -175,8 +213,9 @@ cd ../..                 # tools/ 로 돌아감
 | 설정 | 이유 |
 |---|---|
 | `RD_ROOT` | `env.sh` 파일이 있는 폴더 = 작업 폴더. 어디에 받아도 경로가 맞음 |
+| `RD_HOST_OS`, `NDK_HOST_TAG` | `uname -s`로 OS를 감지합니다. NDK 도구 폴더 이름이 Linux는 `linux-x86_64`, Mac은 `darwin-x86_64`라서 아래 경로들을 자동으로 바꿉니다. |
 | `CARGO_HOME`, `RUSTUP_HOME` | Rust와 cargo 도구를 `tools/`에서 사용 |
-| `JAVA_HOME` | Gradle이 쓸 JDK(시스템 JDK 21). 다른 JDK 경로면 수정 |
+| `JAVA_HOME` | Gradle이 쓸 JDK. 미리 지정했으면 그대로 쓰고, 아니면 Linux는 `/usr/lib/jvm/java-21(또는 17)-openjdk-amd64`, Mac은 `/usr/libexec/java_home -v 21(또는 17)`로 찾습니다. |
 | `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` | Gradle, Flutter, cargo-ndk가 SDK/NDK를 찾는 변수(도구마다 보는 이름이 달라 둘 다 지정) |
 | `VCPKG_ROOT`, `VCPKG_DOWNLOADS`, `VCPKG_DEFAULT_BINARY_CACHE` | vcpkg 위치와 다운로드/빌드 캐시를 `tools/`에 둠(기본은 `~/.cache`) |
 | `PUB_CACHE`, `GRADLE_USER_HOME`, `ANDROID_USER_HOME` | Dart 패키지, Gradle, Android 설정 캐시를 홈(`~/.pub-cache`, `~/.gradle`, `~/.android`) 대신 `tools/`에 둠 |
@@ -185,34 +224,7 @@ cd ../..                 # tools/ 로 돌아감
 | `BINDGEN_EXTRA_CLANG_ARGS_<target>` | bindgen이 PC 헤더(`/usr/include`) 대신 **NDK의 Android 헤더**를 쓰게 함(`--sysroot`). clang 기본 헤더(`stddef.h`) 경로도 지정(`-isystem`). 없으면 `bits/libc-header-start.h` / `stddef.h` 를 찾지 못해 실패합니다(트러블슈팅 참고). |
 | `_NDK_CLANG_INC` | NDK clang 기본 헤더 경로. 3-2의 `--llvm-compiler-opts`에서도 사용 |
 
-```bash
-# RustDesk Android build environment (project-local). Usage: source env.sh
-(bash/zsh 에서 env.sh 자기 위치 = 작업 폴더)
-export RD_TOOLS="$RD_ROOT/tools"
-export CARGO_HOME="$RD_TOOLS/cargo"
-export RUSTUP_HOME="$RD_TOOLS/rustup"
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-export ANDROID_HOME="$RD_TOOLS/android-sdk"
-export ANDROID_SDK_ROOT="$ANDROID_HOME"
-export ANDROID_NDK_HOME="$RD_TOOLS/android-ndk-r28c"
-export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
-export VCPKG_ROOT="$RD_TOOLS/vcpkg"
-export PUB_CACHE="$RD_TOOLS/pub-cache"
-export GRADLE_USER_HOME="$RD_TOOLS/gradle"
-export ANDROID_USER_HOME="$RD_TOOLS/android-user"
-export FLUTTER_ROOT="$RD_TOOLS/flutter-3.24.5"
-export PATH="$RD_TOOLS/nasm/bin:$JAVA_HOME/bin:$CARGO_HOME/bin:$FLUTTER_ROOT/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-export VCPKG_DOWNLOADS="$RD_TOOLS/vcpkg-downloads"
-export VCPKG_DEFAULT_BINARY_CACHE="$RD_TOOLS/vcpkg-bincache"
-mkdir -p "$VCPKG_DOWNLOADS" "$VCPKG_DEFAULT_BINARY_CACHE"
-export LIBCLANG_PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib"  # bindgen용 libclang (NDK 내장)
-# bindgen 이 호스트(/usr/include) 대신 NDK sysroot 헤더를 사용하도록 지정
-_NDK_SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-_NDK_CLANG_INC="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -mindepth 2 -maxdepth 2 -type d -name include 2>/dev/null | head -1)"
-export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/aarch64-linux-android"
-export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/arm-linux-androideabi"
-export BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/x86_64-linux-android"
-```
+(전체 내용은 작업 폴더의 `env.sh` 파일을 보세요.)
 
 ### 1-8. SDK 패키지, cargo 도구, Flutter 패치
 
@@ -279,6 +291,8 @@ Android 앱은 두 부분으로 되어 있습니다.
 - **Flutter(Dart) 화면:** 위 기능을 쓰는 UI
 
 빌드 순서는 **C/C++ 의존성(3-1) → Dart↔Rust 연결 코드(3-2) → Rust 라이브러리(3-3) → APK 패키징(3-4)**입니다.
+
+> **파일 수정에 `sed -i` 대신 `perl -pi -e`를 씁니다.** Mac의 `sed -i`는 문법이 달라서(`sed -i ''` 필요) 같은 명령이 실패합니다. `perl`은 Linux와 Mac에 기본으로 있고 동작이 같습니다. NDK 경로의 `$NDK_HOST_TAG`는 `env.sh`가 OS에 맞게 정합니다.
 대상 ABI `arm64-v8a`는 최근 대부분의 64비트 Android 휴대폰입니다. 다른 ABI는 맨 아래 표를 참고하세요.
 
 ```bash
@@ -310,12 +324,12 @@ Dart 화면이 Rust 함수를 부르려면 양쪽을 잇는 코드가 필요합�
 
 ```bash
 export PATH=$RD_TOOLS/flutter-3.22.3/bin:$PATH                              # ①
-sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml   # ②
+perl -pi -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml   # ②
 (cd flutter && flutter pub get)                                              # ③
 flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
     --dart-output ./flutter/lib/generated_bridge.dart \
     --c-output ./flutter/macos/Runner/bridge_generated.h \
-    --llvm-path $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64 \
+    --llvm-path $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST_TAG \
     --llvm-compiler-opts="-I$_NDK_CLANG_INC"                                 # ④
 cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h   # ⑤
 git checkout flutter/pubspec.yaml flutter/pubspec.lock                       # ⑥
@@ -342,7 +356,7 @@ export PATH=${PATH#$RD_TOOLS/flutter-3.22.3/bin:}                            # �
 J=flutter/android/app/src/main/jniLibs/arm64-v8a
 mkdir -p $J
 cp target/aarch64-linux-android/release/liblibrustdesk.so $J/librustdesk.so      # ②
-cp $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $J/   # ③
+cp $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$NDK_HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $J/   # ③
 ```
 | 번호 | 하는 일 | 이유 |
 |---|---|---|
@@ -353,8 +367,8 @@ cp $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch
 ### 3-4. APK 빌드 (Flutter 3.24.5)
 
 ```bash
-sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties   # ①
-sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle               # ②
+perl -pi -e 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g' flutter/android/gradle.properties   # ①
+perl -pi -e 's/signingConfigs.release/signingConfigs.debug/g' flutter/android/app/build.gradle               # ②
 cd flutter
 flutter build apk --release --target-platform android-arm64 --split-per-abi                             # ③
 ```
@@ -551,6 +565,7 @@ ls -la "$RD_ROOT/dist"
 
 ### 4-6. 실행
 
+Mac에서는 Docker Desktop을 설치한 뒤 `./docker/run-linux-build.sh`를 바로 실행합니다. `sg`는 Linux 전용이고, Docker Desktop은 docker 그룹이 필요 없습니다. Intel Mac에서는 컨테이너가 x86_64라서 같은 .deb가 나옵니다(Mac에서는 아직 시험 안 함).
 ```bash
 cd $RD_ROOT
 sg docker -c ./docker/run-linux-build.sh 2>&1 | tee tools/docker-linux-build.log
@@ -635,6 +650,78 @@ adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime         
 
 ---
 
+## 6. macOS 데스크톱 빌드 (Intel x86_64, .dmg)
+
+Mac(Intel)에서 **macOS용 RustDesk 앱(.dmg)**을 만듭니다. 공식 CI의 `build-for-macOS` job(x86_64, `macos-26-intel` 러너)과 `build.py`의 `build_flutter_dmg`를 따랐습니다.
+
+> **아직 실제 Mac에서 끝까지 빌드해 보지 않은 절차입니다.** 막히는 곳이 있으면 오류 메시지를 알려 주세요.
+
+### 6-1. 사전 준비 (한 번만)
+```bash
+# ① Xcode: App Store 에서 설치한 뒤 최초 1회 실행해 라이선스 동의
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept
+# ② Homebrew (없으면 https://brew.sh 의 설치 명령) 후 도구 설치
+brew install llvm create-dmg pkg-config cocoapods
+```
+| 번호 | 이유 |
+|---|---|
+| ① | `flutter build macos`는 Xcode(`xcodebuild`)로 앱을 빌드합니다. 명령줄 도구(CLT)만으로는 부족하고 **Xcode 앱 전체**가 필요합니다. `xcode-select -s`는 CLT 대신 Xcode를 쓰게 합니다. |
+| ② | CI와 같은 도구입니다. `llvm`: Rust bindgen이 쓸 libclang. `create-dmg`: 설치용 .dmg 생성. `pkg-config`: vcpkg/cargo가 라이브러리를 찾을 때 사용. `cocoapods`: Flutter macOS 플러그인 의존성(`flutter/macos/Podfile`) 설치. |
+
+이 밖에 **1장(Rust, Flutter, vcpkg, nasm, env.sh)**과 **2장(소스 받기)**을 먼저 합니다.
+- Mac 데스크톱만 빌드할 때는 1-3(NDK)과 1-4(Android SDK)를 건너뛰어도 됩니다.
+- 1-8에서는 cargo 도구 3개와 Flutter 초기화만 하면 됩니다(`sdkmanager`는 생략).
+
+### 6-2. Dart↔Rust 연결 코드 생성
+3-2와 같습니다. NDK가 없으면 libclang 경로만 Homebrew llvm으로 바꿉니다.
+```bash
+source ./env.sh && cd $RD_ROOT/rustdesk
+export PATH=$RD_TOOLS/flutter-3.22.3/bin:$PATH
+perl -pi -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+(cd flutter && flutter pub get)
+flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
+    --dart-output ./flutter/lib/generated_bridge.dart \
+    --c-output ./flutter/macos/Runner/bridge_generated.h \
+    --llvm-path "$(brew --prefix llvm)"
+cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+git checkout flutter/pubspec.yaml flutter/pubspec.lock
+```
+- `--llvm-path "$(brew --prefix llvm)"`: Homebrew llvm은 자기 기본 헤더를 스스로 찾습니다. 그래서 NDK를 쓸 때 필요했던 `--llvm-compiler-opts`는 필요 없습니다.
+- **macOS 빌드에는 `bridge_generated.h`가 꼭 필요합니다.** Xcode 프로젝트(`flutter/macos/Runner`)가 이 헤더로 Rust 함수를 불러옵니다. Android 빌드에서는 쓰이지 않았습니다.
+- 나머지 명령의 이유는 3-2 표와 같습니다.
+
+### 6-3. 빌드 (스크립트)
+```bash
+cd rustdesk-local          # 작업 폴더
+./macos/build-macos.sh
+```
+**결과물:** `dist/rustdesk-1.5.3-macos-x86_64-local.dmg`
+
+스크립트(`macos/build-macos.sh`)가 하는 일과 이유:
+| 단계 | 명령 | 이유 |
+|---|---|---|
+| 준비 | `source env.sh`, macOS가 아니면 중단 | 작업 폴더 경로와 도구 위치를 설정합니다. Linux에서 잘못 실행하는 것을 막습니다. |
+| 준비 | `RUSTUP_TOOLCHAIN=1.81`, `rustup toolchain install 1.81` | macOS 의존성 `cidre`가 Rust 1.81 이상을 요구합니다(CI의 `MAC_RUST_VERSION`). 환경변수로 이 빌드에만 적용하므로, Android 빌드는 계속 1.75를 씁니다. |
+| 준비 | `LIBCLANG_PATH=$(brew --prefix llvm)/lib` | `env.sh`의 `LIBCLANG_PATH`는 Android용(NDK)입니다. macOS 대상 bindgen은 Homebrew llvm을 씁니다(CI와 동일). |
+| 준비 | `git submodule update` | 서브모듈이 현재 브랜치의 보안 수정 커밋을 가리키게 합니다. |
+| 1 | `vcpkg install --triplet x64-osx` | 코덱 등 C/C++ 의존성을 macOS(Intel)용으로 빌드합니다. |
+| 2 | `binding.dart`의 `_setFramesEnabledState(false);` 주석 처리 | CI의 "Workaround for flutter issue"와 같은 수정입니다(Flutter 이슈 #133533 우회, 공식 macOS 빌드에만 적용됨). 이미 적용돼 있으면 건너뜁니다. Flutter SDK 파일을 고치므로 같은 Mac의 다른 Flutter 빌드에도 영향이 있습니다. |
+| 2 | 드롭다운 패치(`git apply`) | 1-8 ⑧과 같은 CI 패치입니다. 이미 적용돼 있으면 건너뜁니다. |
+| 3 | 브리지 파일 존재 확인 | 6-2를 빠뜨리면 빌드 중간에 알기 어려운 오류가 나서, 먼저 확인하고 멈춥니다. |
+| 3 | `./build.py --flutter --hwcodec --unix-file-copy-paste` | CI와 같은 옵션입니다. `build.py`가 이렇게 처리합니다. ① `MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --release`(macOS 10.14 이상에서 실행되게) ② `liblibrustdesk.dylib` → `librustdesk.dylib`로 복사 ③ `flutter build macos --release`(Intel만 빌드: `FLUTTER_XCODE_ARCHS=x86_64`) ④ `service` 실행 파일을 `RustDesk.app` 안에 복사 |
+| 4 | `create-dmg … RustDesk.app` | 앱을 "Applications로 끌어다 놓기" 형태의 설치용 .dmg로 묶습니다(CI의 "create unsigned dmg"와 같은 배치). |
+
+### 6-4. 설치와 주의사항
+- **서명되지 않은 앱입니다.** Apple 개발자 인증서로 서명/공증하지 않아서, 처음 실행하면 Gatekeeper가 막습니다.
+  - Finder에서 `RustDesk.app`을 **우클릭 → 열기**로 한 번 승인합니다.
+  - 또는 `xattr -dr com.apple.quarantine /Applications/RustDesk.app`을 실행합니다. 인터넷에서 받은 파일 표시를 지우는 명령입니다.
+- 원격 제어를 받으려면 **시스템 설정 → 개인정보 보호 및 보안**에서 RustDesk에 **화면 기록**과 **손쉬운 사용** 권한을 줘야 합니다.
+- 5-2처럼 **ID 서버, 릴레이 서버, Key**를 설정합니다. 이 빌드도 외부 전송 차단과 릴레이 전용이 적용됩니다.
+- `dist/`의 .dmg는 GitHub Releases에 올리면 됩니다("빌드 결과물" 참고).
+
+---
+
 ## 로컬 수정: 한/영 전환 (`[LOCAL] ime-toggle`)
 
 ### 배경
@@ -687,8 +774,8 @@ source ./env.sh          # 작업 폴더에서 실행
 cd $RD_ROOT/rustdesk && git submodule update        # 브랜치: main(서버에서 받은 경우) 또는 local/privacy-relay-only
 
 # 1) 진단용 APK 빌드 (일반 빌드와 같고 --dart-define=IME_DEBUG=true 만 추가)
-sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
-sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle
+perl -pi -e 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g' flutter/android/gradle.properties
+perl -pi -e 's/signingConfigs.release/signingConfigs.debug/g' flutter/android/app/build.gradle
 (cd flutter && flutter build apk --release --target-platform android-arm64 --split-per-abi --dart-define=IME_DEBUG=true)
 git restore flutter/android/app/build.gradle flutter/android/gradle.properties
 cp flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local-imedebug.apk
@@ -914,8 +1001,8 @@ git log --oneline -3                        # 맨 위: privacy, 그 아래: 방�
 **3) 빌드할 때 (항상 `local/privacy-relay-only`에서)**
 ```bash
 git branch --show-current                   # local/privacy-relay-only 인지 확인
-sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
-sed -i "s/signingConfigs.release/signingConfigs.debug/g" flutter/android/app/build.gradle
+perl -pi -e 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g' flutter/android/gradle.properties
+perl -pi -e 's/signingConfigs.release/signingConfigs.debug/g' flutter/android/app/build.gradle
 (cd flutter && flutter build apk --release --target-platform android-arm64 --split-per-abi)
 git restore flutter/android/app/build.gradle flutter/android/gradle.properties   # 빌드용 변경 원복
 git status --short                          # 아무것도 안 나와야 정상
@@ -1085,7 +1172,7 @@ git -C libs/hbb_common format-patch -1 local/privacy-relay-only -o ../../../patc
 ```bash
 # 명령으로 받기 (gh 로그인 필요)
 gh release download local-20261125 --repo aha645/rustdesk-local --dir dist
-sha256sum dist/*        # 위 표와 비교
+sha256sum dist/*        # 위 표와 비교 (Mac: shasum -a 256 dist/*)
 ```
 
 **새 릴리스 올리기** (빌드 후)
