@@ -169,6 +169,7 @@ cd ../..                 # tools/ 로 돌아감
 
 `env.sh`는 0장에서 받은 파일에 들어 있습니다. 이후 모든 단계는 **새 셸에서 작업 폴더로 이동해 `source ./env.sh`를 한 뒤** 실행합니다.
 - **왜 `source`:** `./env.sh`처럼 실행하면 별도 셸에서 설정했다가 바로 사라집니다. `source`로 해야 지금 셸에 변수가 남습니다.
+- **bash와 zsh 모두 지원합니다.** 자기 위치는 bash에서는 `BASH_SOURCE`, zsh에서는 `%x`로 얻습니다. NDK 헤더 폴더는 와일드카드 대신 `find`로 찾습니다. zsh는 와일드카드에 맞는 파일이 없으면(도구 설치 전) `no matches found` 오류를 내기 때문입니다.
 - 셸을 새로 열 때마다 다시 해야 합니다. `~/.bashrc`에 넣지 않은 것은 다른 프로그램에 영향을 주지 않기 위해서입니다.
 
 | 설정 | 이유 |
@@ -186,7 +187,7 @@ cd ../..                 # tools/ 로 돌아감
 
 ```bash
 # RustDesk Android build environment (project-local). Usage: source env.sh
-export RD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+(bash/zsh 에서 env.sh 자기 위치 = 작업 폴더)
 export RD_TOOLS="$RD_ROOT/tools"
 export CARGO_HOME="$RD_TOOLS/cargo"
 export RUSTUP_HOME="$RD_TOOLS/rustup"
@@ -207,7 +208,7 @@ mkdir -p "$VCPKG_DOWNLOADS" "$VCPKG_DEFAULT_BINARY_CACHE"
 export LIBCLANG_PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib"  # bindgen용 libclang (NDK 내장)
 # bindgen 이 호스트(/usr/include) 대신 NDK sysroot 헤더를 사용하도록 지정
 _NDK_SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-_NDK_CLANG_INC="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/include | head -1)"
+_NDK_CLANG_INC="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -mindepth 2 -maxdepth 2 -type d -name include 2>/dev/null | head -1)"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/aarch64-linux-android"
 export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/arm-linux-androideabi"
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/x86_64-linux-android"

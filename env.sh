@@ -1,5 +1,14 @@
-# RustDesk Android build environment (project-local). Usage: source env.sh
-export RD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# RustDesk Android build environment (project-local). Usage: source ./env.sh   (bash / zsh)
+# 이 파일의 위치 = 작업 폴더. bash 는 BASH_SOURCE, zsh 는 %x 로 자기 경로를 얻는다.
+if [ -n "${BASH_SOURCE[0]:-}" ]; then
+  _rd_src="${BASH_SOURCE[0]}"
+elif [ -n "${ZSH_VERSION:-}" ]; then
+  eval '_rd_src="${(%):-%x}"'
+else
+  _rd_src="$0"
+fi
+export RD_ROOT="$(cd "$(dirname "$_rd_src")" && pwd)"
+unset _rd_src
 export RD_TOOLS="$RD_ROOT/tools"
 export CARGO_HOME="$RD_TOOLS/cargo"
 export RUSTUP_HOME="$RD_TOOLS/rustup"
@@ -20,7 +29,8 @@ mkdir -p "$VCPKG_DOWNLOADS" "$VCPKG_DEFAULT_BINARY_CACHE"
 export LIBCLANG_PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib"  # bindgen용 libclang (NDK 내장)
 # bindgen 이 호스트(/usr/include) 대신 NDK sysroot 헤더를 사용하도록 지정
 _NDK_SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-_NDK_CLANG_INC="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/*/include | head -1)"
+# 와일드카드 대신 find 사용: zsh 는 일치하는 파일이 없으면(NDK 설치 전) 오류를 내기 때문
+_NDK_CLANG_INC="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -mindepth 2 -maxdepth 2 -type d -name include 2>/dev/null | head -1)"
 export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/aarch64-linux-android"
 export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/arm-linux-androideabi"
 export BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android="--sysroot=$_NDK_SYSROOT -isystem $_NDK_CLANG_INC -I$_NDK_SYSROOT/usr/include/x86_64-linux-android"
