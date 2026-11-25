@@ -79,25 +79,32 @@ cd rustdesk-local
 
 ## 1. 환경설정
 
-> CI는 apt로 clang, nasm, libclang-dev, gcc-multilib, openjdk-17 등을 설치하지만,
-> 여기서는 **apt 없이** 진행합니다. 기존 시스템에 있는 gcc/cmake/curl/unzip/git/JDK21만 사용합니다.
+빌드에 필요한 도구를 **작업 폴더의 `tools/`**에 설치합니다.
+
+> CI는 apt로 clang, nasm, libclang-dev, gcc-multilib, openjdk-17 등을 설치하지만, 여기서는 **apt 없이** 진행합니다. 기존 시스템에 있는 gcc/cmake/curl/unzip/git/JDK21만 사용합니다.
 > - libclang: NDK에 내장된 것 사용 (`LIBCLANG_PATH`)
 > - nasm: 소스에서 `tools/nasm`에 빌드
-> - JDK: 시스템 JDK 21
+> - JDK: 시스템 JDK 21. Gradle 8.11 / AGP 8.10이 지원합니다.
+>
+> 이렇게 하면 다른 프로그램이 쓰는 시스템 도구 버전에 영향을 주지 않습니다. 지울 때도 `tools/`만 지우면 됩니다.
 
 ```bash
 cd rustdesk-local        # 작업 폴더 (0장에서 받은 폴더)
-mkdir -p tools && cd tools
+mkdir -p tools && cd tools   # 이후 1-1 ~ 1-6은 tools/ 안에서 실행
 ```
 
 ### 1-1. Rust 1.75 (로컬, 셸 rc 파일 수정 안 함)
 
 ```bash
-export CARGO_HOME=$PWD/cargo RUSTUP_HOME=$PWD/rustup
+export CARGO_HOME=$PWD/cargo RUSTUP_HOME=$PWD/rustup                    # ①
 curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path \
-    --default-toolchain 1.75 --profile minimal -c rustfmt -t aarch64-linux-android
+    --default-toolchain 1.75 --profile minimal -c rustfmt -t aarch64-linux-android   # ②
 # 다른 ABI: $CARGO_HOME/bin/rustup target add armv7-linux-androideabi x86_64-linux-android
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | rustup은 기본으로 `~/.cargo`, `~/.rustup`(홈 전역)에 설치합니다. 이 두 변수를 먼저 지정해서 `tools/cargo`, `tools/rustup`에 설치되게 합니다. |
+| ② | `--no-modify-path`: `~/.bashrc`, `~/.profile`에 PATH를 추가하지 않습니다(PATH는 `env.sh`가 설정). `1.75`: CI의 `RUST_VERSION`과 같은 버전입니다(최신 Rust는 의존성과 맞지 않을 수 있음). `--profile minimal -c rustfmt`: 필요한 구성요소만 받습니다(rustfmt는 브리지 생성기가 사용). `-t aarch64-linux-android`: Android arm64용 표준 라이브러리입니다. |
 
 ### 1-2. Flutter 3.24.5 / 3.22.3
 
@@ -108,6 +115,9 @@ for v in 3.24.5 3.22.3; do
   rm flutter_linux_${v}-stable.tar.xz
 done
 ```
+- **두 버전이 필요한 이유:** APK 빌드는 **3.24.5**(CI의 `ANDROID_FLUTTER_VERSION`), Dart↔Rust 연결 코드 생성은 **3.22.3**(CI `bridge.yml`)을 씁니다(3-2 참고).
+- `--strip-components=1`: 압축 안의 최상위 `flutter/` 폴더를 벗겨서 `flutter-<버전>/` 폴더에 바로 풉니다. 두 버전이 같은 이름으로 겹치지 않게 하기 위해서입니다.
+- 압축 파일은 풀고 나면 필요 없어서 지웁니다(약 700MB).
 
 ### 1-3. Android NDK r28c
 
@@ -115,6 +125,9 @@ done
 wget -q https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
 unzip -q android-ndk-r28c-linux.zip && rm android-ndk-r28c-linux.zip
 ```
+- **NDK:** Rust와 C/C++ 코드를 Android용으로 컴파일하는 컴파일러, 링커, 헤더 모음입니다.
+- **r28c:** CI의 `NDK_VERSION`과 같은 버전입니다. 버전이 다르면 vcpkg나 Rust 빌드에서 헤더/링크 오류가 날 수 있습니다.
+- NDK에 들어 있는 clang/libclang을 bindgen과 ffigen에도 씁니다. 그래서 apt로 clang을 설치하지 않아도 됩니다.
 
 ### 1-4. Android SDK
 
@@ -125,6 +138,9 @@ unzip -q commandlinetools-linux-11076708_latest.zip -d android-sdk/cmdline-tools
 mv android-sdk/cmdline-tools/cmdline-tools android-sdk/cmdline-tools/latest
 rm commandlinetools-linux-11076708_latest.zip
 ```
+- **SDK:** Gradle이 APK를 만들 때 쓰는 Android 플랫폼(`android.jar`)과 build-tools(aapt2, d8, apksigner)입니다. Android Studio 없이 명령줄 도구(`sdkmanager`)만 받습니다.
+- `mv … latest`: `sdkmanager`는 자기가 `cmdline-tools/latest/` 아래에 있어야 SDK 위치를 제대로 인식합니다. 압축을 풀면 `cmdline-tools/cmdline-tools/`가 되므로 이름을 바꿉니다.
+- 실제 플랫폼과 build-tools는 1-8에서 `sdkmanager`로 받습니다.
 
 ### 1-5. vcpkg (CI와 동일 커밋)
 
@@ -132,6 +148,9 @@ rm commandlinetools-linux-11076708_latest.zip
 git clone https://github.com/microsoft/vcpkg.git
 (cd vcpkg && git checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d && ./bootstrap-vcpkg.sh -disableMetrics)
 ```
+- **vcpkg:** C/C++ 라이브러리(libvpx, opus, aom, ffmpeg 등)를 받아서 빌드해 주는 패키지 관리자입니다(3-1에서 사용).
+- **특정 커밋으로 checkout:** CI의 `VCPKG_COMMIT_ID`와 같습니다. 라이브러리 버전이 고정되어 CI와 같은 결과가 나옵니다.
+- `bootstrap-vcpkg.sh`: `vcpkg` 실행 파일을 받습니다. `-disableMetrics`: 사용 통계를 Microsoft로 보내지 않습니다.
 
 ### 1-6. nasm (vcpkg 호스트용 aom/libvpx 빌드에 필요)
 
@@ -142,10 +161,28 @@ tar xf nasm-2.16.03.tar.xz && cd nasm-2.16.03
 ./configure --prefix="$(cd ../.. && pwd)/nasm" && make -j$(nproc) && make install   # tools/nasm 에 설치
 cd ../..                 # tools/ 로 돌아감
 ```
+- **왜 필요:** 3-1에서 vcpkg가 빌드 PC용(x64-linux) aom/libvpx도 함께 빌드합니다. 이때 x86 어셈블러인 nasm이 없으면 실패합니다(`Could not find nasm`).
+- **왜 소스 빌드:** apt로 설치하면 시스템 전역에 들어갑니다. 그래서 소스를 받아 `--prefix`로 `tools/nasm`에만 설치합니다. PATH는 `env.sh`가 추가합니다.
+- `make -j$(nproc)`: CPU 코어 수만큼 병렬로 빌드합니다.
 
 ### 1-7. 환경변수 파일 `env.sh`
 
-이후 모든 단계는 **새 셸에서 작업 폴더로 이동해 `source ./env.sh`를 한 뒤** 실행합니다.
+`env.sh`는 0장에서 받은 파일에 들어 있습니다. 이후 모든 단계는 **새 셸에서 작업 폴더로 이동해 `source ./env.sh`를 한 뒤** 실행합니다.
+- **왜 `source`:** `./env.sh`처럼 실행하면 별도 셸에서 설정했다가 바로 사라집니다. `source`로 해야 지금 셸에 변수가 남습니다.
+- 셸을 새로 열 때마다 다시 해야 합니다. `~/.bashrc`에 넣지 않은 것은 다른 프로그램에 영향을 주지 않기 위해서입니다.
+
+| 설정 | 이유 |
+|---|---|
+| `RD_ROOT` | `env.sh` 파일이 있는 폴더 = 작업 폴더. 어디에 받아도 경로가 맞음 |
+| `CARGO_HOME`, `RUSTUP_HOME` | Rust와 cargo 도구를 `tools/`에서 사용 |
+| `JAVA_HOME` | Gradle이 쓸 JDK(시스템 JDK 21). 다른 JDK 경로면 수정 |
+| `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` | Gradle, Flutter, cargo-ndk가 SDK/NDK를 찾는 변수(도구마다 보는 이름이 달라 둘 다 지정) |
+| `VCPKG_ROOT`, `VCPKG_DOWNLOADS`, `VCPKG_DEFAULT_BINARY_CACHE` | vcpkg 위치와 다운로드/빌드 캐시를 `tools/`에 둠(기본은 `~/.cache`) |
+| `PUB_CACHE`, `GRADLE_USER_HOME`, `ANDROID_USER_HOME` | Dart 패키지, Gradle, Android 설정 캐시를 홈(`~/.pub-cache`, `~/.gradle`, `~/.android`) 대신 `tools/`에 둠 |
+| `FLUTTER_ROOT`, `PATH` | 기본 Flutter는 3.24.5. nasm, JDK, cargo, flutter, sdkmanager, adb를 PATH에 추가 |
+| `LIBCLANG_PATH` | Rust bindgen이 쓸 libclang = NDK 내장(시스템 libclang이 없거나 불완전해도 되도록) |
+| `BINDGEN_EXTRA_CLANG_ARGS_<target>` | bindgen이 PC 헤더(`/usr/include`) 대신 **NDK의 Android 헤더**를 쓰게 함(`--sysroot`). clang 기본 헤더(`stddef.h`) 경로도 지정(`-isystem`). 없으면 `bits/libc-header-start.h` / `stddef.h` 를 찾지 못해 실패합니다(트러블슈팅 참고). |
+| `_NDK_CLANG_INC` | NDK clang 기본 헤더 경로. 3-2의 `--llvm-compiler-opts`에서도 사용 |
 
 ```bash
 # RustDesk Android build environment (project-local). Usage: source env.sh
@@ -182,19 +219,29 @@ export BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android="--sysroot=$_NDK_SYSROOT -i
 source ./env.sh          # 작업 폴더에서 실행
 
 # Android SDK (compileSdk 36)
-yes | sdkmanager --licenses
-sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "build-tools;35.0.0"
+yes | sdkmanager --licenses                                                          # ①
+sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "platforms;android-35" "build-tools;35.0.0"   # ②
 
 # cargo 도구 (CARGO_HOME=tools/cargo 에 설치됨)
-cargo install cargo-ndk --version 3.1.2 --locked
-cargo install cargo-expand --version 1.0.95 --locked
-cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+cargo install cargo-ndk --version 3.1.2 --locked                                     # ③
+cargo install cargo-expand --version 1.0.95 --locked                                 # ④
+cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked  # ⑤
 
-# Flutter 초기화 + CI의 "Patch flutter" 단계
-flutter --disable-analytics
-flutter precache --android
-(cd $FLUTTER_ROOT && git apply $RD_ROOT/rustdesk/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff)
+# Flutter 초기화 + CI의 "Patch flutter" 단계 (2장에서 소스를 받은 뒤 실행)
+flutter --disable-analytics                                                          # ⑥
+flutter precache --android                                                           # ⑦
+(cd $FLUTTER_ROOT && git apply $RD_ROOT/rustdesk/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff)   # ⑧
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | SDK 패키지를 받으려면 라이선스 동의가 필요합니다. `yes |`로 모든 질문에 자동으로 동의합니다. |
+| ② | `platform-tools`: adb(휴대폰 설치/로그). `platforms;android-36` + `build-tools;36.0.0`: 앱의 `compileSdkVersion 36`(`build.gradle`). 35는 이 PC에서 처음 빌드할 때 함께 받은 것으로, 필수는 아닐 수 있습니다. |
+| ③ | `cargo-ndk`: NDK 컴파일러/링커를 자동 연결해 Rust를 Android용으로 빌드합니다(3-3). 버전은 CI의 `CARGO_NDK_VERSION`. |
+| ④ | `cargo-expand`: 브리지 생성기가 Rust 매크로를 펼쳐서 함수 목록을 읽을 때 씁니다(CI `bridge.yml`과 같은 버전). |
+| ⑤ | `flutter_rust_bridge_codegen 1.80.1`: Dart↔Rust 연결 코드 생성기(3-2). 생성 코드 형식이 버전마다 달라서 CI와 같은 버전으로 고정합니다. `--features uuid`: RustDesk가 세션 ID에 UUID 타입을 쓰기 때문입니다. |
+| ⑥ | Flutter 사용 통계를 Google로 보내지 않습니다. |
+| ⑦ | Android 빌드에 필요한 Flutter 엔진 파일을 미리 받습니다. 첫 빌드 때 받다가 실패하는 것을 막습니다. |
+| ⑧ | CI가 Flutter 3.24.x에 적용하는 패치입니다(드롭다운 메뉴 필터 관련). 공식 빌드와 같은 UI 동작을 얻기 위해 똑같이 적용합니다. 패치 파일이 소스(`rustdesk/.github/patches/`)에 있으므로 **2장 다음에** 실행합니다. 한 번만 적용합니다(두 번 하면 `git apply` 오류). |
 
 ---
 
@@ -352,11 +399,15 @@ Linux 데스크톱 빌드에는 GTK, X11, PulseAudio 같은 개발 헤더가 필
 ### 4-1. Docker 설치 (호스트, 한 번만)
 
 ```bash
-sudo apt-get update && sudo apt-get install -y docker.io
-sudo usermod -aG docker $USER      # sudo 없이 docker 사용 (다시 로그인해야 적용)
-# 다시 로그인하기 전에는 sg docker -c '<명령>' 형태로 실행
-sg docker -c 'docker version'
+sudo apt-get update && sudo apt-get install -y docker.io      # ①
+sudo usermod -aG docker $USER                                  # ②
+sg docker -c 'docker version'                                  # ③
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | Ubuntu 기본 저장소의 Docker 엔진입니다. 빌드에 필요한 개발 패키지 수십 개 대신 Docker 하나만 시스템에 설치합니다. |
+| ② | docker 명령은 원래 root 권한이 필요합니다. `docker` 그룹에 넣으면 sudo 없이 실행할 수 있습니다. 그룹 변경은 **다시 로그인해야** 적용됩니다. |
+| ③ | 다시 로그인하기 전에도 `sg docker -c '명령'`으로 docker 그룹 권한을 얻어 실행할 수 있습니다. 서버 버전이 나오면 정상입니다. |
 
 ### 4-2. 구성 요약
 
@@ -398,6 +449,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ```
 
+**Dockerfile 주요 내용의 이유**
+- `FROM ubuntu:22.04`: 결과 .deb가 Ubuntu 22.04 이상에서 실행되도록 glibc 2.35 기준으로 빌드합니다(4-2).
+- `apt-get install …`: CI의 Linux 빌드 job과 같은 개발 패키지입니다. GTK(화면), X11/xcb(캡처/입력), ALSA/PulseAudio(소리), VA-API/GStreamer(코덱), clang/libclang(bindgen), nasm/yasm(코덱 어셈블리), rpm/dpkg(패키징) 용도입니다.
+- `--no-install-recommends`, `rm -rf /var/lib/apt/lists/*`: 필요 없는 추천 패키지와 apt 캐시를 빼서 이미지를 작게 유지합니다.
+- `apt-get remove libopus-dev`: vcpkg로 빌드한 opus를 링크해야 합니다. 시스템 opus 헤더가 있으면 잘못 섞일 수 있어 CI처럼 제거합니다.
+- Rust/Flutter/vcpkg를 이미지에 넣지 않는 이유: 호스트 `tools/`에 이미 받아 둔 것을 마운트해서 재사용하면 이미지가 작고 받는 시간이 줄어듭니다.
+
 ### 4-4. 호스트에서 실행하는 스크립트 (`docker/run-linux-build.sh`)
 
 이미지를 빌드한 뒤, 마운트를 구성해서 컨테이너 안의 `build-linux.sh`를 실행합니다.
@@ -427,16 +485,27 @@ docker run --rm \
     bash "$ROOT/docker/build-linux.sh"
 ```
 
+**스크립트 주요 내용의 이유**
+- `docker build -t rustdesk-linux-build:jammy …`: Dockerfile로 이미지를 만듭니다. 이미 만들었으면 캐시를 써서 바로 끝납니다.
+- `mkdir -p tools/vcpkg-installed-jammy tools/target-linux-jammy tools/docker-home`: 컨테이너 전용 결과 폴더입니다. 호스트(24.04) 빌드 결과와 섞이지 않게 따로 둡니다(4-2).
+- `--rm`: 빌드가 끝나면 컨테이너를 지웁니다. 결과는 마운트한 폴더에 남습니다.
+- `--user $(id -u):$(id -g)`: 컨테이너 안에서도 내 사용자로 실행합니다. root 소유 파일이 생겨 나중에 지울 수 없게 되는 것을 막습니다.
+- `-e HOME=…/tools/docker-home`: Flutter/Dart가 홈에 쓰는 설정을 프로젝트 안에 둡니다. 컨테이너에는 내 홈 폴더가 없기 때문이기도 합니다.
+- `-v "$ROOT:$ROOT"`: 작업 폴더를 **같은 경로**로 마운트합니다. `env.sh`와 각종 캐시가 절대 경로를 기록해 두기 때문입니다.
+- 겹쳐 마운트 두 개(`…/vcpkg/installed`, `…/rustdesk/target`): 같은 경로에 컨테이너 전용 폴더를 덮어써서, 호스트용 결과물을 컨테이너가 쓰지 않게 합니다.
+
 ### 4-5. 컨테이너 안에서 실행되는 빌드 스크립트 (`docker/build-linux.sh`)
 
 CI의 Linux 빌드 단계를 그대로 따릅니다.
 
-| 단계 | 명령 |
-|---|---|
-| 1. vcpkg | `vcpkg install --triplet x64-linux` |
-| 2. Rust | `Cargo.toml`을 cdylib만 빌드하도록 바꾼 뒤 `cargo build --lib --features hwcodec,flutter,unix-file-copy-paste --release`, 끝나면 원복 |
-| 3. Flutter | `flutter build linux --release` (`build.py`가 실행) |
-| 4. 패키징 | `python3 build.py --flutter --skip-cargo` → .deb |
+| 단계 | 명령 | 이유 |
+|---|---|---|
+| 준비 | `source env.sh` 후 `PATH`에서 `tools/nasm` 제거, `unset LIBCLANG_PATH` | `tools/nasm`은 24.04(glibc 2.39)에서 빌드해 컨테이너(22.04)에서 안 돌 수 있습니다. `LIBCLANG_PATH`는 Android(NDK)용 설정이라, 데스크톱 빌드는 컨테이너의 시스템 libclang을 씁니다. |
+| 준비 | `git config --global --add safe.directory '*'` | 컨테이너 안에서는 폴더 소유자가 다르게 보여 git이 "안전하지 않은 저장소"로 거부합니다. 그 검사를 끕니다(컨테이너 안에서만 적용). |
+| 1. vcpkg | `vcpkg install --triplet x64-linux` | 데스크톱(Linux x86_64)용 C/C++ 의존성을 빌드합니다. |
+| 2. Rust | `Cargo.toml`을 `cdylib`만 빌드하도록 `sed` → `cargo build --lib --features hwcodec,flutter,unix-file-copy-paste --release` → `git checkout Cargo.toml` | CI와 같습니다. Linux 앱은 공유 라이브러리(`cdylib`)만 쓰므로 staticlib/rlib 빌드 시간을 줄입니다. `unix-file-copy-paste`는 Linux 파일 복사·붙여넣기 기능입니다. `sed`는 빌드용 임시 변경이라 끝나면(실패해도 `trap`으로) 원복합니다. |
+| 3·4. Flutter + 패키징 | `flutter precache --linux` → `python3 build.py --flutter --skip-cargo` | `build.py`가 `flutter build linux`를 하고 .deb를 만듭니다. Rust는 2단계에서 이미 빌드해서 `--skip-cargo`로 다시 빌드하지 않습니다. |
+| 마무리 | `.deb`를 `dist/…-x86_64-jammy-local.deb`로 이동 | 기준 OS(jammy = 22.04)와 로컬 빌드임을 파일 이름에 표시합니다. |
 
 ```bash
 #!/usr/bin/env bash
@@ -495,6 +564,7 @@ sg docker -c ./docker/run-linux-build.sh 2>&1 | tee tools/docker-linux-build.log
 
 ### 4-7. 정리 (Docker 사용 후)
 
+Docker 빌드를 더 쓰지 않을 때만 정리합니다. 남겨 두면 다음 빌드가 캐시 덕분에 빨라집니다.
 ```bash
 sg docker -c 'docker image rm rustdesk-linux-build:jammy ubuntu:22.04'    # 이미지 삭제
 rm -rf tools/target-linux-jammy tools/vcpkg-installed-jammy tools/vcpkg-bincache-jammy tools/docker-home
@@ -511,11 +581,17 @@ rm -rf tools/target-linux-jammy tools/vcpkg-installed-jammy tools/vcpkg-bincache
 2. **설정 → 개발자 옵션 → USB 디버깅**을 켭니다.
 3. USB로 PC에 연결하고, 휴대폰에 뜨는 "USB 디버깅 허용"을 승인합니다.
 ```bash
-source ./env.sh          # 작업 폴더에서 실행
-adb devices -l                     # "device" 로 보여야 함 ("unauthorized" 면 휴대폰에서 허용)
-adb install -r $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk
-adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime   # 설치 시각 확인
+source ./env.sh          # 작업 폴더에서 실행                                    ①
+adb devices -l                                                                  # ②
+adb install -r $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local.apk             # ③
+adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime         # ④
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | `adb`는 `tools/android-sdk/platform-tools/`에 있습니다. `env.sh`가 PATH에 넣어 줍니다. |
+| ② | PC가 휴대폰을 인식했는지 확인합니다. `device`면 정상이고, `unauthorized`면 휴대폰에서 "USB 디버깅 허용"을 아직 안 누른 것입니다. 아무것도 안 나오면 케이블/USB 모드를 확인하세요. |
+| ③ | APK 설치. `-r`은 이미 설치돼 있으면 **설정을 유지한 채 교체**합니다(같은 서명일 때). |
+| ④ | `com.carriez.flutter_hbb`는 RustDesk 앱의 패키지 이름입니다. 마지막 업데이트 시각이 방금 시각이면 새 APK로 바뀐 것입니다. |
 
 **방법 B: 파일로 설치**
 - GitHub Releases에서 받은 APK를 휴대폰으로 옮겨 실행합니다.
@@ -607,7 +683,7 @@ adb shell dumpsys package com.carriez.flutter_hbb | grep lastUpdateTime   # 설�
 
 ```bash
 source ./env.sh          # 작업 폴더에서 실행
-cd $RD_ROOT/rustdesk && git switch local/privacy-relay-only && git submodule update
+cd $RD_ROOT/rustdesk && git submodule update        # 브랜치: main(서버에서 받은 경우) 또는 local/privacy-relay-only
 
 # 1) 진단용 APK 빌드 (일반 빌드와 같고 --dart-define=IME_DEBUG=true 만 추가)
 sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" flutter/android/gradle.properties
@@ -625,6 +701,15 @@ adb install -r $RD_ROOT/dist/rustdesk-1.5.3-android-arm64-local-imedebug.apk
 adb logcat -c
 adb logcat -v time -s flutter:V | grep --line-buffered "ime-dbg" | tee $RD_ROOT/tools/ime-debug.log
 ```
+| 명령 | 이유 |
+|---|---|
+| `--dart-define=IME_DEBUG=true` | 진단 로그는 `bool.fromEnvironment('IME_DEBUG')` 상수로 켜집니다. 일반 빌드에서는 `false`라 로그 코드가 컴파일 단계에서 아예 빠집니다(입력 내용이 남지 않게). |
+| 진단 APK를 따로 `…-imedebug.apk`로 저장 | 일반 APK와 섞이지 않게 합니다. 진단 APK는 배포(릴리스)하지 않습니다. |
+| `adb shell settings get secure default_input_method` | 휴대폰이 쓰는 키보드 앱을 확인합니다. 키보드마다 지우기/조합 동작이 달라서 문제를 볼 때 필요합니다. |
+| `adb logcat -c` | 휴대폰에 쌓여 있던 예전 로그를 지워서, 이번 테스트 로그만 남깁니다. |
+| `adb logcat -v time -s flutter:V` | 시각을 붙여서(`-v time`) Flutter 앱 로그(`flutter` 태그)만 봅니다. Dart의 `debugPrint`는 이 태그로 나옵니다. |
+| `grep --line-buffered "ime-dbg"` | 진단 로그만 고릅니다. `--line-buffered`가 없으면 출력이 버퍼에 쌓여 파일에 늦게 기록됩니다. |
+| `tee …/ime-debug.log` | 화면에 보이면서 동시에 파일로 저장합니다(나중에 분석용). |
 
 **로그 형식** (`ime_toggle.dart`의 `ImeToggle.log` / `logKeyEvent`, `HangulKeyInput.handle`, `enqueueKey`)
 
@@ -878,6 +963,20 @@ cd .. && git remote add origin https://github.com/aha645/rustdesk-local.git && g
 gh repo edit aha645/rustdesk-local --default-branch main
 ```
 
+| 명령 | 이유 |
+|---|---|
+| `git switch -c publish master` | 서버용 브랜치를 **공식 `master`에서** 새로 시작합니다. 업스트림 이력은 그대로 이어집니다. |
+| `git merge --squash local/privacy-relay-only` | 작업 브랜치의 변경 **내용만** 가져오고 커밋 이력은 가져오지 않습니다. 그래서 시행착오 커밋 17개가 서버에 올라가지 않고, 다음 커밋 1개로 합쳐집니다. |
+| `git config -f .gitmodules …url / …branch` | 서브모듈 주소를 공식 `rustdesk/hbb_common`이 아니라 **내 저장소의 `hbb_common-local` 브랜치**로 바꿉니다. 내 서브모듈 커밋은 공식 저장소에 없어서, 바꾸지 않으면 새로 받을 때 서브모듈을 가져오지 못합니다. |
+| `git diff --stat local/privacy-relay-only publish` | 합친 결과가 작업 브랜치와 같은 코드인지 확인합니다. `.gitmodules`만 다르면 정상입니다. |
+| `git remote rename … / set-url --push upstream DISABLED` | 공식 저장소는 받기 전용으로 바꾸고, 내 저장소를 `origin`으로 둡니다(위 "원격 저장소 설정"). |
+| `gh repo create … --private` | 보안 수정이 들어 있어서 Private으로 만듭니다. Fork로 만들면 공개 저장소가 되고 비공개로 바꿀 수 없습니다. |
+| `git push origin publish:main` | 로컬 `publish`를 서버 `main`이라는 이름으로 올립니다. push한 브랜치에 필요한 커밋만 전송되고, 로컬 작업 브랜치는 올라가지 않습니다. |
+| `git -C libs/hbb_common push … :hbb_common-local` | 서브모듈 커밋을 같은 저장소의 별도 브랜치로 올립니다. `main`의 서브모듈이 이것을 가리킵니다. |
+| `git push origin master:build-env` (작업 폴더) | 문서와 스크립트를 같은 저장소의 `build-env` 브랜치로 올립니다. 소스와 이력이 전혀 다른 브랜치입니다. |
+| `gh repo edit --default-branch main` | 저장소 첫 화면과 기본 clone 브랜치를 `main`으로 합니다. |
+| `--force-with-lease` (다음에 올릴 때) | `publish`를 다시 만들면 이력이 바뀌어 일반 push가 거부됩니다. 강제로 덮어쓰되, 서버가 내가 마지막으로 본 상태와 다르면(다른 곳에서 push됨) 멈춰서 남의 변경을 지우지 않게 합니다. |
+
 **새로 받아서 빌드할 때**
 ```bash
 git clone -b build-env https://github.com/aha645/rustdesk-local.git     # 작업 폴더 rustdesk-local/
@@ -896,35 +995,64 @@ git push --force-with-lease origin publish:main
 git -C libs/hbb_common push --force-with-lease origin local/privacy-relay-only:hbb_common-local
 ```
 
-### 업스트림으로 push 하지 않기
+### 원격 저장소 설정 (현재 상태)
 ```bash
 cd rustdesk
-git remote rename origin upstream
-git remote set-url --push upstream DISABLED                 # fetch는 되고 push는 막힘
-git -C libs/hbb_common remote set-url --push origin DISABLED
+git remote -v
+# origin    https://github.com/aha645/rustdesk-local.git   (fetch/push)  ← 내 저장소
+# upstream  https://github.com/rustdesk/rustdesk.git        (fetch)       ← 공식 저장소
+# upstream  DISABLED                                        (push)        ← push 금지
+git -C libs/hbb_common remote -v       # 서브모듈도 같은 구성 (upstream = rustdesk/hbb_common)
 ```
+- **왜 `upstream` push를 `DISABLED`로:** 실수로 `git push upstream …`을 해도 주소가 없어서 실패합니다. 공식 저장소로 코드가 나갈 일이 없습니다. fetch(최신 받기)는 그대로 됩니다.
+- **왜 원격을 둘로:** 공식 최신 코드는 `upstream`에서 받고, 내 결과물은 `origin`(Private)에 올리려고 나눴습니다.
 
-### 업스트림 최신 반영
+### 업스트림 최신 반영 (공식 RustDesk 업데이트 받기)
+> 아직 실제로 해 본 절차는 아닙니다. 충돌이 나면 멈추고 하나씩 해결합니다.
 ```bash
-git switch local/privacy-relay-only
-git fetch upstream
-git rebase upstream/master                 # 내 커밋 2개를 최신 업스트림 위로 옮김
-# 서브모듈도 업스트림이 바뀌었다면:
-#   cd libs/hbb_common && git fetch origin && git rebase origin/main && cd ../.. \
-#   && git add libs/hbb_common && git commit --amend --no-edit
+cd rustdesk
+git status --short                                                 # ① 깨끗해야 함
+git fetch upstream                                                 # ②
+git switch master && git merge --ff-only upstream/master           # ③
+git switch local/ime-toggle && git rebase master                   # ④
+git switch local/privacy-relay-only && git rebase local/ime-toggle # ⑤
+
+# 서브모듈: 새 업스트림이 가리키는 hbb_common 위로 보안 커밋 옮기기
+NEW=$(git ls-tree master libs/hbb_common | awk '{print $3}')       # ⑥
+git -C libs/hbb_common fetch upstream                              # ⑦
+git -C libs/hbb_common rebase --onto $NEW local/privacy-relay-only~1 local/privacy-relay-only   # ⑧
+git add libs/hbb_common && git commit --amend --no-edit            # ⑨
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | 수정 중인 파일(예: 빌드용 `sed` 변경)이 있으면 `switch`/`rebase`가 거부됩니다. 먼저 `git restore`로 정리합니다. |
+| ② | 공식 저장소의 새 커밋을 받아 옵니다. 내 브랜치는 아직 바뀌지 않습니다. |
+| ③ | 로컬 `master`를 공식 최신으로 맞춥니다. `--ff-only`는 앞으로만 이동하고, `master`에 다른 커밋이 섞여 있으면 멈춰서 실수를 막습니다. |
+| ④ | 한/영 커밋들을 최신 `master` 위로 옮깁니다. 충돌이 나면 해당 파일을 고친 뒤 `git add` → `git rebase --continue`를 합니다. |
+| ⑤ | 보안 커밋을 새 한/영 브랜치 위로 옮깁니다. `libs/hbb_common` 포인터 충돌이 나면 일단 `git add libs/hbb_common` → `git rebase --continue`로 넘어가고, ⑥~⑨에서 바로잡습니다. |
+| ⑥ | 새 업스트림 `master`가 쓰는 hbb_common 커밋을 확인합니다. 내 서브모듈 커밋을 그 위에 다시 얹어야 합니다. |
+| ⑦ | 서브모듈의 공식 최신 이력을 받습니다. |
+| ⑧ | 서브모듈의 내 커밋 1개(`local/privacy-relay-only`의 맨 위)를 `$NEW` 위로 옮깁니다. `~1`은 "내 커밋의 바로 앞 = 예전 기준점"입니다. |
+| ⑨ | 메인 저장소의 보안 커밋이 새 서브모듈 커밋을 가리키도록 고칩니다. 그다음 3장대로 다시 빌드하고, "GitHub 업로드"의 "다음에 변경을 올릴 때" 순서로 올립니다. |
 
-### 패치로 백업 / 새 소스에 적용
+### 패치로 백업 / 새 소스에 적용 (GitHub 외 백업이 필요할 때)
 ```bash
+cd rustdesk
 mkdir -p ../patches/rustdesk ../patches/hbb_common
-git format-patch upstream/master -o ../patches/rustdesk
-git -C libs/hbb_common format-patch fae47e0 -o ../../../patches/hbb_common
-# 새 clone 에 적용:
-#   git -C libs/hbb_common am ../../../patches/hbb_common/*.patch
-#   git am ../patches/rustdesk/*.patch   (서브모듈 포인터 충돌 시: git add libs/hbb_common && git am --continue)
+git format-patch master..local/privacy-relay-only -o ../patches/rustdesk            # ①
+git -C libs/hbb_common format-patch -1 local/privacy-relay-only -o ../../../patches/hbb_common   # ②
+# 새로 받은 공식 소스에 적용:
+#   git -C libs/hbb_common am ../../../patches/hbb_common/*.patch                  # ③
+#   git am ../patches/rustdesk/*.patch                                             # ④
 ```
+| 번호 | 이유 |
+|---|---|
+| ① | 업스트림에 없는 내 커밋들을 커밋마다 `.patch` 파일로 만듭니다(메시지와 작성자 포함). 작업 폴더 저장소에 넣어 두면 소스 저장소 없이도 복원할 수 있습니다. |
+| ② | 서브모듈의 내 커밋 1개(`-1`)를 패치로 만듭니다. `-o` 경로는 `-C`로 들어간 `libs/hbb_common` 기준이라 `../../../`입니다. |
+| ③ | 서브모듈을 먼저 적용합니다. 메인 저장소의 보안 커밋이 이 서브모듈 커밋을 가리키기 때문입니다. |
+| ④ | 메인 저장소 패치를 순서대로 적용합니다. 서브모듈 포인터 충돌이 나면 `git add libs/hbb_common && git am --continue`로 진행합니다. |
 
-- 빌드할 때 `sed`로 바꾸는 `build.gradle`/`gradle.properties`는 커밋하지 않습니다. 빌드가 끝나면 `git restore`로 원복합니다.
+- 빌드할 때 `sed`로 바꾸는 `build.gradle`/`gradle.properties`는 커밋하지 않습니다. 빌드가 끝나면 `git restore`로 원복합니다(3-4 참고).
 
 ## 트러블슈팅 (실제로 겪은 문제)
 
