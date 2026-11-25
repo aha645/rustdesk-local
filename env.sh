@@ -18,9 +18,14 @@ case "$(uname -s)" in
   *)      export RD_HOST_OS=linux; export NDK_HOST_TAG=linux-x86_64 ;;
 esac
 
-# JDK: 이미 JAVA_HOME 을 지정했으면 그대로 사용. 아니면 OS 별 기본 위치에서 찾는다 (Gradle 8.11 / AGP 8.10: JDK 17~21)
+# JDK: 이미 JAVA_HOME 을 지정했으면 그대로 사용. 아니면 tools/jdk(관리자 권한 없이 푼 JDK) → OS 기본 위치 순서
+# (Gradle 8.11 / AGP 8.10: JDK 17~21)
 if [ -z "${JAVA_HOME:-}" ]; then
-  if [ "$RD_HOST_OS" = macos ]; then
+  if [ -d "$RD_TOOLS/jdk/Contents/Home" ]; then      # macOS tar.gz 구조
+    JAVA_HOME="$RD_TOOLS/jdk/Contents/Home"
+  elif [ -x "$RD_TOOLS/jdk/bin/java" ]; then          # Linux tar.gz 구조
+    JAVA_HOME="$RD_TOOLS/jdk"
+  elif [ "$RD_HOST_OS" = macos ]; then
     JAVA_HOME="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home -v 17 2>/dev/null)"
   else
     for _j in /usr/lib/jvm/java-21-openjdk-amd64 /usr/lib/jvm/java-17-openjdk-amd64; do
@@ -43,6 +48,11 @@ export GRADLE_USER_HOME="$RD_TOOLS/gradle"
 export ANDROID_USER_HOME="$RD_TOOLS/android-user"
 export FLUTTER_ROOT="$RD_TOOLS/flutter-3.24.5"
 export PATH="$RD_TOOLS/nasm/bin:${JAVA_HOME:+$JAVA_HOME/bin:}$CARGO_HOME/bin:$FLUTTER_ROOT/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+# macOS: CocoaPods 등 Ruby gem 을 관리자 권한 없이 tools/gems 에 설치/사용
+if [ "$RD_HOST_OS" = macos ]; then
+  export GEM_HOME="$RD_TOOLS/gems"
+  export PATH="$GEM_HOME/bin:$PATH"
+fi
 export VCPKG_DOWNLOADS="$RD_TOOLS/vcpkg-downloads"
 export VCPKG_DEFAULT_BINARY_CACHE="$RD_TOOLS/vcpkg-bincache"
 mkdir -p "$VCPKG_DOWNLOADS" "$VCPKG_DEFAULT_BINARY_CACHE"

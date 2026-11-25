@@ -93,17 +93,28 @@ cd rustdesk-local
 **지원하는 빌드 PC:** Ubuntu Linux x86_64(24.04에서 검증), macOS x86_64(Intel Mac)
 - Mac 쪽 절차는 Linux에서 검증한 절차를 Mac용 파일로 바꾼 것이고, **아직 실제 Mac에서 끝까지 빌드해 보지는 않았습니다.**
 
-**Mac에서만 먼저 할 것**
+**Mac에서만 먼저 확인할 것 (관리자 권한 없이 진행)**
+Mac 쪽도 **관리자(sudo) 없이** 설치합니다. 모든 도구는 작업 폴더의 `tools/`에 들어갑니다. 먼저 컴파일러가 있는지 확인합니다.
 ```bash
-xcode-select --install          # ① 컴파일러(clang), make, git 등 명령줄 도구
-# ② JDK 17 또는 21 설치 (택1): Homebrew → brew install openjdk@21 / 또는 Adoptium Temurin 설치 파일
-/usr/libexec/java_home -V       # ③ 설치된 JDK 목록 확인 (env.sh 가 21 → 17 순서로 자동 선택)
+xcode-select -p                 # ① Xcode 또는 명령줄 도구(CLT) 위치
+clang --version                 # ② C 컴파일러
+ruby -v                         # ③ (6장 macOS 데스크톱 빌드 때만) CocoaPods 설치용
 ```
-| 번호 | 이유 |
+| 번호 | 이유 / 없을 때 |
 |---|---|
-| ① | Mac에는 기본으로 C 컴파일러가 없습니다. vcpkg(C/C++ 라이브러리), nasm 소스 빌드, Rust 링크에 필요합니다. |
-| ② | Gradle(APK 빌드)이 JDK를 씁니다. Ubuntu는 시스템 JDK를 쓰고, Mac은 따로 설치해야 합니다. |
-| ③ | `env.sh`는 `JAVA_HOME`이 비어 있으면 `/usr/libexec/java_home`으로 JDK를 찾습니다. 다른 JDK를 쓰려면 `source ./env.sh` 전에 `export JAVA_HOME=…`을 하세요. |
+| ① ② | vcpkg, nasm, Rust 링크에 C 컴파일러가 필요합니다. Mac에는 기본으로 없고, **Xcode 또는 CLT 설치에는 관리자 권한이 필요합니다.** 이미 설치돼 있으면 그대로 쓰고, 없으면 관리자(IT)에게 설치를 요청해야 합니다. Xcode가 `/Applications/Xcode.app`에 있는데 ①이 CLT를 가리키면 `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`로 바꿀 수 있습니다(`sudo xcode-select -s` 대신, 관리자 불필요). |
+| ③ | 시스템 Ruby로 CocoaPods를 `tools/gems`에 설치합니다(6-1). |
+
+**JDK (Mac에서 Android를 빌드할 때만)** — 설치 파일(.pkg) 대신 압축본을 `tools/jdk`에 풉니다(관리자 불필요).
+```bash
+cd tools
+curl -fL -o jdk.tar.gz "https://api.adoptium.net/v3/binary/latest/21/ga/mac/x64/jdk/hotspot/normal/eclipse"
+mkdir -p jdk && tar xf jdk.tar.gz -C jdk --strip-components=1 && rm jdk.tar.gz
+cd ..
+```
+- Adoptium(Eclipse Temurin)의 JDK 21, macOS x64용 최신 압축본입니다.
+- `env.sh`는 `tools/jdk`가 있으면 그것을 `JAVA_HOME`으로 씁니다(macOS 압축본은 `jdk/Contents/Home` 구조).
+- Linux에서도 시스템 JDK가 없으면 같은 방식(`…/linux/x64/…`)으로 쓸 수 있습니다.
 
 **공통 시작**
 ```bash
@@ -188,7 +199,7 @@ git clone https://github.com/microsoft/vcpkg.git
 - **vcpkg:** C/C++ 라이브러리(libvpx, opus, aom, ffmpeg 등)를 받아서 빌드해 주는 패키지 관리자입니다(3-1에서 사용).
 - **특정 커밋으로 checkout:** CI의 `VCPKG_COMMIT_ID`와 같습니다. 라이브러리 버전이 고정되어 CI와 같은 결과가 나옵니다.
 - `bootstrap-vcpkg.sh`: `vcpkg` 실행 파일을 받습니다. `-disableMetrics`: 사용 통계를 Microsoft로 보내지 않습니다.
-- Linux와 Mac 모두 같은 명령입니다. Mac에서 3-1을 할 때 vcpkg가 도구(`pkg-config`, `autoconf` 등)가 없다고 하면, 오류 메시지에 나온 것을 Homebrew로 설치하세요.
+- Linux와 Mac 모두 같은 명령입니다. Mac에서 vcpkg가 어떤 도구가 없다고 하면 오류 메시지를 알려 주세요. Homebrew는 관리자 권한이 필요해서 쓰지 않습니다.
 
 ### 1-6. nasm (vcpkg 호스트용 aom/libvpx 빌드에 필요)
 
@@ -215,7 +226,8 @@ cd ../..                 # tools/ 로 돌아감
 | `RD_ROOT` | `env.sh` 파일이 있는 폴더 = 작업 폴더. 어디에 받아도 경로가 맞음 |
 | `RD_HOST_OS`, `NDK_HOST_TAG` | `uname -s`로 OS를 감지합니다. NDK 도구 폴더 이름이 Linux는 `linux-x86_64`, Mac은 `darwin-x86_64`라서 아래 경로들을 자동으로 바꿉니다. |
 | `CARGO_HOME`, `RUSTUP_HOME` | Rust와 cargo 도구를 `tools/`에서 사용 |
-| `JAVA_HOME` | Gradle이 쓸 JDK. 미리 지정했으면 그대로 쓰고, 아니면 Linux는 `/usr/lib/jvm/java-21(또는 17)-openjdk-amd64`, Mac은 `/usr/libexec/java_home -v 21(또는 17)`로 찾습니다. |
+| `JAVA_HOME` | Gradle이 쓸 JDK. 미리 지정했으면 그대로 씁니다. 아니면 ① `tools/jdk`(관리자 없이 푼 JDK) ② Linux `/usr/lib/jvm/java-21(또는 17)-openjdk-amd64` / Mac `/usr/libexec/java_home -v 21(또는 17)` 순서로 찾습니다. |
+| `GEM_HOME` (Mac만) | CocoaPods 같은 Ruby gem을 시스템 위치(관리자 필요) 대신 `tools/gems`에 설치하고, `tools/gems/bin`을 PATH에 넣습니다. |
 | `ANDROID_HOME`/`ANDROID_SDK_ROOT`, `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` | Gradle, Flutter, cargo-ndk가 SDK/NDK를 찾는 변수(도구마다 보는 이름이 달라 둘 다 지정) |
 | `VCPKG_ROOT`, `VCPKG_DOWNLOADS`, `VCPKG_DEFAULT_BINARY_CACHE` | vcpkg 위치와 다운로드/빌드 캐시를 `tools/`에 둠(기본은 `~/.cache`) |
 | `PUB_CACHE`, `GRADLE_USER_HOME`, `ANDROID_USER_HOME` | Dart 패키지, Gradle, Android 설정 캐시를 홈(`~/.pub-cache`, `~/.gradle`, `~/.android`) 대신 `tools/`에 둠 |
@@ -656,25 +668,36 @@ Mac(Intel)에서 **macOS용 RustDesk 앱(.dmg)**을 만듭니다. 공식 CI의 `
 
 > **아직 실제 Mac에서 끝까지 빌드해 보지 않은 절차입니다.** 막히는 곳이 있으면 오류 메시지를 알려 주세요.
 
-### 6-1. 사전 준비 (한 번만)
+### 6-1. 사전 준비 (한 번만, 관리자 권한 없이)
+**① Xcode 확인 (관리자 권한이 필요한 유일한 부분)**
 ```bash
-# ① Xcode: App Store 에서 설치한 뒤 최초 1회 실행해 라이선스 동의
-sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-sudo xcodebuild -license accept
-# ② Homebrew (없으면 https://brew.sh 의 설치 명령) 후 도구 설치
-brew install llvm create-dmg pkg-config cocoapods
+ls -d /Applications/Xcode.app && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcodebuild -version              # "Xcode 16.x / Build version …" 이 나오면 사용 가능
 ```
-| 번호 | 이유 |
-|---|---|
-| ① | `flutter build macos`는 Xcode(`xcodebuild`)로 앱을 빌드합니다. 명령줄 도구(CLT)만으로는 부족하고 **Xcode 앱 전체**가 필요합니다. `xcode-select -s`는 CLT 대신 Xcode를 쓰게 합니다. |
-| ② | CI와 같은 도구입니다. `llvm`: Rust bindgen이 쓸 libclang. `create-dmg`: 설치용 .dmg 생성. `pkg-config`: vcpkg/cargo가 라이브러리를 찾을 때 사용. `cocoapods`: Flutter macOS 플러그인 의존성(`flutter/macos/Podfile`) 설치. |
+- `flutter build macos`는 Xcode(`xcodebuild`)로 앱을 만듭니다. 명령줄 도구(CLT)만으로는 안 되고 **Xcode 앱 전체**가 필요합니다.
+- `DEVELOPER_DIR`: `sudo xcode-select -s` 없이 이 셸에서만 Xcode를 쓰게 합니다. 스크립트(6-3)가 자동으로 지정합니다.
+- **`xcodebuild -version`이 라이선스 동의를 요구하면** 관리자 권한이 있어야 합니다(`sudo xcodebuild -license accept`). 일반 사용자 계정으로는 할 수 없어서 관리자(IT)에게 한 번 요청해야 합니다. Xcode 설치 자체(App Store)는 정책에 따라 일반 사용자도 가능합니다.
+
+**② CocoaPods (Flutter macOS 플러그인 설치 도구) → `tools/gems`에 설치**
+```bash
+source ./env.sh                  # Mac 에서는 GEM_HOME=tools/gems, PATH 에 tools/gems/bin 추가
+ruby -v
+# 시스템 Ruby 가 2.6 이면 (macOS 기본) 호환 버전으로 고정해서 설치
+gem install activesupport -v '~> 6.1.0' --no-document
+gem install cocoapods -v 1.11.3 --no-document
+pod --version
+```
+- `flutter/macos/Podfile`에 적힌 Flutter 플러그인을 CocoaPods가 내려받아 Xcode 프로젝트에 연결합니다. 없으면 `flutter build macos`가 실패합니다.
+- `GEM_HOME=tools/gems`(`env.sh`): gem을 시스템 위치(관리자 필요) 대신 작업 폴더에 설치합니다.
+- **버전 고정 이유:** macOS 기본 Ruby는 2.6입니다. 최신 CocoaPods와 그 의존성(`activesupport 7.x`)은 Ruby 2.7 이상을 요구해서 설치가 실패합니다. 그래서 Ruby 2.6에서 동작하는 `cocoapods 1.11.3` + `activesupport 6.1`로 고정합니다(Flutter 3.24가 요구하는 최소 버전 이상). Ruby가 3.x면 `gem install cocoapods --no-document`만 하면 됩니다.
+- 이 버전 조합은 실제 Mac에서 아직 시험하지 않았습니다. 설치 오류가 나면 메시지를 알려 주세요.
 
 이 밖에 **1장(Rust, Flutter, vcpkg, nasm, env.sh)**과 **2장(소스 받기)**을 먼저 합니다.
 - Mac 데스크톱만 빌드할 때는 1-3(NDK)과 1-4(Android SDK)를 건너뛰어도 됩니다.
 - 1-8에서는 cargo 도구 3개와 Flutter 초기화만 하면 됩니다(`sdkmanager`는 생략).
 
 ### 6-2. Dart↔Rust 연결 코드 생성
-3-2와 같습니다. NDK가 없으면 libclang 경로만 Homebrew llvm으로 바꿉니다.
+3-2와 같습니다. NDK가 없으면 libclang 경로만 Xcode 것으로 바꿉니다.
 ```bash
 source ./env.sh && cd $RD_ROOT/rustdesk
 export PATH=$RD_TOOLS/flutter-3.22.3/bin:$PATH
@@ -683,11 +706,11 @@ perl -pi -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.ya
 flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs \
     --dart-output ./flutter/lib/generated_bridge.dart \
     --c-output ./flutter/macos/Runner/bridge_generated.h \
-    --llvm-path "$(brew --prefix llvm)"
+    --llvm-path "$(cd "$(dirname "$(xcrun --find clang)")/.." && pwd)"
 cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 git checkout flutter/pubspec.yaml flutter/pubspec.lock
 ```
-- `--llvm-path "$(brew --prefix llvm)"`: Homebrew llvm은 자기 기본 헤더를 스스로 찾습니다. 그래서 NDK를 쓸 때 필요했던 `--llvm-compiler-opts`는 필요 없습니다.
+- `--llvm-path …`: Xcode에 들어 있는 clang 도구 폴더(`…/XcodeDefault.xctoolchain/usr`)를 지정합니다. 그 안의 `lib/libclang.dylib`를 씁니다. Homebrew llvm은 관리자 권한이 필요해서 쓰지 않습니다. Xcode의 clang은 자기 기본 헤더를 스스로 찾으므로 `--llvm-compiler-opts`는 필요 없습니다.
 - **macOS 빌드에는 `bridge_generated.h`가 꼭 필요합니다.** Xcode 프로젝트(`flutter/macos/Runner`)가 이 헤더로 Rust 함수를 불러옵니다. Android 빌드에서는 쓰이지 않았습니다.
 - 나머지 명령의 이유는 3-2 표와 같습니다.
 
@@ -703,20 +726,24 @@ cd rustdesk-local          # 작업 폴더
 |---|---|---|
 | 준비 | `source env.sh`, macOS가 아니면 중단 | 작업 폴더 경로와 도구 위치를 설정합니다. Linux에서 잘못 실행하는 것을 막습니다. |
 | 준비 | `RUSTUP_TOOLCHAIN=1.81`, `rustup toolchain install 1.81` | macOS 의존성 `cidre`가 Rust 1.81 이상을 요구합니다(CI의 `MAC_RUST_VERSION`). 환경변수로 이 빌드에만 적용하므로, Android 빌드는 계속 1.75를 씁니다. |
-| 준비 | `LIBCLANG_PATH=$(brew --prefix llvm)/lib` | `env.sh`의 `LIBCLANG_PATH`는 Android용(NDK)입니다. macOS 대상 bindgen은 Homebrew llvm을 씁니다(CI와 동일). |
+| 준비 | `DEVELOPER_DIR=/Applications/Xcode.app/…`, `xcodebuild -version` 확인 | `sudo xcode-select -s` 없이 Xcode를 지정합니다. 라이선스 미동의 등으로 실행할 수 없으면 원인을 보여 주고 멈춥니다. |
+| 준비 | `LIBCLANG_PATH=<Xcode 도구 폴더>/lib` | `env.sh`의 `LIBCLANG_PATH`는 Android용(NDK)입니다. macOS 대상 bindgen은 Xcode에 들어 있는 libclang을 씁니다. CI는 Homebrew llvm을 쓰지만, 관리자 권한 없이 하기 위해 바꿨습니다. |
+| 준비 | `pod` 확인 | CocoaPods가 없으면 빌드 중간에 실패하므로 먼저 확인합니다(6-1 ②). |
 | 준비 | `git submodule update` | 서브모듈이 현재 브랜치의 보안 수정 커밋을 가리키게 합니다. |
 | 1 | `vcpkg install --triplet x64-osx` | 코덱 등 C/C++ 의존성을 macOS(Intel)용으로 빌드합니다. |
 | 2 | `binding.dart`의 `_setFramesEnabledState(false);` 주석 처리 | CI의 "Workaround for flutter issue"와 같은 수정입니다(Flutter 이슈 #133533 우회, 공식 macOS 빌드에만 적용됨). 이미 적용돼 있으면 건너뜁니다. Flutter SDK 파일을 고치므로 같은 Mac의 다른 Flutter 빌드에도 영향이 있습니다. |
 | 2 | 드롭다운 패치(`git apply`) | 1-8 ⑧과 같은 CI 패치입니다. 이미 적용돼 있으면 건너뜁니다. |
 | 3 | 브리지 파일 존재 확인 | 6-2를 빠뜨리면 빌드 중간에 알기 어려운 오류가 나서, 먼저 확인하고 멈춥니다. |
 | 3 | `./build.py --flutter --hwcodec --unix-file-copy-paste` | CI와 같은 옵션입니다. `build.py`가 이렇게 처리합니다. ① `MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --release`(macOS 10.14 이상에서 실행되게) ② `liblibrustdesk.dylib` → `librustdesk.dylib`로 복사 ③ `flutter build macos --release`(Intel만 빌드: `FLUTTER_XCODE_ARCHS=x86_64`) ④ `service` 실행 파일을 `RustDesk.app` 안에 복사 |
-| 4 | `create-dmg … RustDesk.app` | 앱을 "Applications로 끌어다 놓기" 형태의 설치용 .dmg로 묶습니다(CI의 "create unsigned dmg"와 같은 배치). |
+| 4 | 임시 폴더에 `RustDesk.app` + `Applications` 바로가기 → `hdiutil create -format UDZO` | 앱을 "Applications로 끌어다 놓기" 형태의 압축 .dmg로 묶습니다. CI는 Homebrew의 `create-dmg`를 쓰지만, macOS 기본 도구인 `hdiutil`로 관리자 권한 없이 만듭니다(아이콘 배치 같은 꾸밈만 없음). |
 
 ### 6-4. 설치와 주의사항
+- **설치 위치:** `/Applications`에 복사하려면 관리자 권한이 필요할 수 있습니다. 일반 사용자는 **`~/Applications`**(홈 폴더의 응용 프로그램, 없으면 만들기)에 끌어다 놓으면 됩니다.
 - **서명되지 않은 앱입니다.** Apple 개발자 인증서로 서명/공증하지 않아서, 처음 실행하면 Gatekeeper가 막습니다.
   - Finder에서 `RustDesk.app`을 **우클릭 → 열기**로 한 번 승인합니다.
-  - 또는 `xattr -dr com.apple.quarantine /Applications/RustDesk.app`을 실행합니다. 인터넷에서 받은 파일 표시를 지우는 명령입니다.
-- 원격 제어를 받으려면 **시스템 설정 → 개인정보 보호 및 보안**에서 RustDesk에 **화면 기록**과 **손쉬운 사용** 권한을 줘야 합니다.
+  - 또는 `xattr -dr com.apple.quarantine ~/Applications/RustDesk.app`을 실행합니다. 인터넷에서 받은 파일 표시를 지우는 명령입니다(본인 파일이라 관리자 불필요).
+- 이 Mac에서 **다른 PC를 제어하는 용도**라면 위까지만 하면 됩니다.
+- 이 Mac이 **원격 제어를 받으려면** 시스템 설정 → 개인정보 보호 및 보안에서 **화면 기록**과 **손쉬운 사용** 권한을 줘야 합니다. 이 변경과 RustDesk의 백그라운드 서비스 설치는 macOS에서 관리자 인증을 요구할 수 있습니다.
 - 5-2처럼 **ID 서버, 릴레이 서버, Key**를 설정합니다. 이 빌드도 외부 전송 차단과 릴레이 전용이 적용됩니다.
 - `dist/`의 .dmg는 GitHub Releases에 올리면 됩니다("빌드 결과물" 참고).
 

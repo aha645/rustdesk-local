@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # macOS(Intel x86_64) 데스크톱 앱 빌드: vcpkg(x64-osx) -> Rust(1.81) -> Flutter macOS -> .dmg
 # 공식 CI(.github/workflows/flutter-build.yml 의 build-for-macOS, x86_64) 절차를 로컬에서 재현.
-# 사전 준비는 README 6-1 참고 (Xcode, CocoaPods, Homebrew: llvm create-dmg pkg-config).
+# 사전 준비는 README 6-1 참고 (Xcode, CocoaPods). 관리자 권한 없이 동작하도록 Homebrew 를 쓰지 않는다.
 # 실행: 작업 폴더에서  ./macos/build-macos.sh
 set -euo pipefail
 
@@ -14,10 +14,18 @@ fi
 # macOS 빌드는 Rust 1.81 (cidre 의존성). Android 용 기본 1.75 와 따로 둔다.
 export RUSTUP_TOOLCHAIN=1.81
 rustup toolchain install 1.81 --profile minimal -c rustfmt >/dev/null
-# bindgen 은 NDK(Android) 가 아니라 Homebrew llvm 의 libclang 을 쓴다 (CI 와 동일).
-export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
-# vcpkg/cargo 가 찾을 pkg-config (Homebrew)
-export PATH="$(brew --prefix)/bin:$PATH"
+# Xcode: sudo xcode-select -s 대신 DEVELOPER_DIR 로 지정 (관리자 권한 불필요)
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+if ! xcodebuild -version >/dev/null 2>&1; then
+    echo "xcodebuild 실행 불가: Xcode 설치와 라이선스 동의가 필요합니다 (README 6-1)." >&2
+    xcodebuild -version || true
+    exit 1
+fi
+# bindgen 은 NDK(Android) 대신 Xcode 에 들어 있는 libclang 을 쓴다 (Homebrew llvm 불필요)
+export LIBCLANG_PATH="$(cd "$(dirname "$(xcrun --find clang)")/../lib" && pwd)"
+command -v pod >/dev/null || { echo "CocoaPods(pod) 없음: README 6-1 의 gem 설치를 먼저 하세요." >&2; exit 1; }
 
 cd "$RD_ROOT/rustdesk"
 git submodule update
@@ -47,6 +55,10 @@ VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 mkdir -p "$RD_ROOT/dist"
 OUT="$RD_ROOT/dist/rustdesk-$VER-macos-x86_64-local.dmg"
 rm -f "$OUT"
-create-dmg --volname "RustDesk Installer" --icon "RustDesk.app" 200 190 --hide-extension "RustDesk.app" \
-    --window-size 800 400 --app-drop-link 600 185 "$OUT" "$APP"
+# create-dmg(Homebrew) 대신 macOS 기본 hdiutil 사용: 앱 + Applications 바로가기를 담은 압축 dmg
+STAGE="$(mktemp -d)"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "RustDesk Installer" -srcfolder "$STAGE" -ov -format UDZO "$OUT"
+rm -rf "$STAGE"
 ls -la "$OUT"
